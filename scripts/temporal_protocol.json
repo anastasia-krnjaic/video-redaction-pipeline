@@ -1,0 +1,391 @@
+{
+  "baseline_manifest_sha256": "6bf7132caabbb72775623052700535bc4c0d16d0e1e00f26e8787f1a7b53d391",
+  "design": {
+    "categories": {
+      "face": [
+        "F0",
+        "F1",
+        "F2",
+        "F3"
+      ],
+      "plate": [
+        "P0",
+        "P1",
+        "P2"
+      ]
+    },
+    "figures": [
+      "paired mean coverage change from primary",
+      "longest undercoverage and paired excess masking change",
+      "C/200 temporal evidence, eligibility and alerts"
+    ],
+    "future_example": "C/200 both categories regardless of effect, retain all plans, video, observations, pixel truth and decoded BGR frame hashes",
+    "primary_inputs": 100,
+    "primary_runs": 350,
+    "render_all_variants": {
+      "0": [
+        "cut",
+        "unavailable"
+      ],
+      "200": [
+        "A",
+        "B",
+        "C"
+      ]
+    },
+    "render_count": 35,
+    "scenarios": [
+      "A",
+      "B",
+      "C",
+      "D",
+      "E"
+    ],
+    "seeds": [
+      200,
+      201,
+      202,
+      203,
+      204,
+      205,
+      206,
+      207,
+      208,
+      209
+    ],
+    "stress_inputs": 10,
+    "stress_runs": 35
+  },
+  "environment_sha256": "e9886d9665aeb5c9af8ff2c675ef581ba476a6ff9af785029275da3905d7ca9b",
+  "head": "97c6a19744eb04f7dc9c3869e05832bbd6770598",
+  "metrics": {
+    "aggregation": "Within category and scenario, variant absolute and paired variant minus baseline and adjacent predecessor for defined pairs only. Median and linear 25th/75th percentiles (index (n-1)p), report n. Seeds paired, no pooling or significance inference. Stress separate.",
+    "attribution": "Counts of primary, eligible strong, weak, interpolation, prediction, recovery, preview-only candidates and confirmed/total tracks. Compare confirmations and eligibility without forcing invariance.",
+    "continuity": "Strict undercoverage counts and seconds /30; longest per target, max per clip, reset at absence, zero if complete. Undefined target metrics blank on empty clips.",
+    "coverage": "Exact union of production ordered expanded/clipped masks. Per visible target-frame hit/area, arithmetic mean and ratio of sums, strict hit==area and 20*hit>=19*area fractions. Also raw-box mean, preview including candidate mean, observed vs missing injection by truth ID (.25 observed) and no primary separately.",
+    "excess": "Applied mask union outside visible union in pixels and / (320*180*N). Negative-frame masked pixels separately. Partition disjointly: raw boxes with zero target overlap first, remaining raw spill, then expansion-only outside raw union. Also preview excess.",
+    "identity": "D only: map unique retained genuine observed candidate IDs back to truth after inference. Sum per-target changes of eligible track ID between successive matched observations including across gaps, and sum max(0,distinct IDs-1). Count matched observations. No synthetic matching or identity metric for raw variants.",
+    "review": "Raw flag intervals and union duration including technical flags; F3 adds nonaccepted decisions. F3 grouped pre-render tasks, P1/P2 plate tasks, no GT; exclude technical-only and optional spots from workload, retain all IDs scoped to run, blocking counts and plan gate separately. Unavailable contracts blank. No human effort measured."
+  },
+  "production_sha256": {
+    "frontend/package-lock.json": "e87cd734da0c8a640277f7026e498507c08ccd2209e1cde9b3c73aedc93b9c62",
+    "pyproject.toml": "f5935024906ab40f2726685c2092614d812de8b75cff4b4d2810bdced515cdf2",
+    "src/redactor/__init__.py": "9aacc90df092dca84ee427464e03d79b73e20280f05fe965a124e0a4424afe72",
+    "src/redactor/case_ids.py": "57397e24391f095423b31807167bc17a4bfd9f02bd9694ff549c07d47e587de3",
+    "src/redactor/case_manifests.py": "5d4c6f25c0900a797a2fef5b49126d5113cd04e4ed27754d08d0b84070c0514b",
+    "src/redactor/case_pipeline.py": "f7e5fd15a9c666be8b9a0ae56e2cbeea9cac59e86dbf222db8582c247ff6376d",
+    "src/redactor/cli.py": "d5c0050a358f06e276e2ccdcbe1e6c61adf9faa4d3dc70ffbcb297f1cbfa7f1c",
+    "src/redactor/detection.py": "521ffdd870a084af1ac733a84cdb6212a6a7fcfee5f07fa9df04dc12bacefd5d",
+    "src/redactor/entity_refinement.py": "c295850968eaac6fb70b03d0b88abd1d92c9d8fe138e3ad3d6d27e9e32d83f41",
+    "src/redactor/evaluation.py": "3de97cffa5bc775995225fecf79d1684dc65e4f0b739a4c371ad7d9372904984",
+    "src/redactor/face_policy.py": "41b00d1ffe62e44eb7d93b946e6079258b3e8b603b35cab5d51aff5cba2f1808",
+    "src/redactor/face_renderer_parity.py": "e72aa8e784e00ea8cbd3a529d0f867e0803b6118d512d20aa9d7ea9a188f5973",
+    "src/redactor/face_rendering.py": "e2cb47e41bc809e7e74ec626da300508c9ca22bb40da49375721ef153eb3c74f",
+    "src/redactor/final_package.py": "c12a4ea50667ae70aa9ae6d515da207e57848e3f81f286def2f1d898b649e3db",
+    "src/redactor/frame_spans.py": "2c0a5a38864b2931401a98625545de85c62c4a3216065ab4b662f25cf93eb7de",
+    "src/redactor/media.py": "72edfc7573cb521a3c505de5156fca988b9ce4758ff3d6c2074b20191cfbab94",
+    "src/redactor/mixed_review_workspace.py": "11d842761a88c9b3e988a4a2ab3d8c5e83959f39022526bb5ab7e580461bf5b1",
+    "src/redactor/models.py": "2fcb8c6981e70aca92dafe7f91690dae2a010686db3dc80fcf523bef85cc818f",
+    "src/redactor/plate_annotation_package.py": "833d578d23c595ae0e454062594339cb62e73bac908fad351cf5a7080f55ce6d",
+    "src/redactor/plate_detection.py": "2bf643f69e4f59dad104f375547e9e5229585bda6d5067983c3d5ba743515931",
+    "src/redactor/plate_evaluation.py": "00f474ee9ccff467f92a0d239bdd40b0a216432447a6e285e67569e022b21397",
+    "src/redactor/plate_ground_truth.py": "ce79c43f923a53244def9c4970e85ab435a2bfb7ba3a02243878261b8338c9a1",
+    "src/redactor/plate_rendering.py": "2d30d376d3d58b3ae780747475f785239f68f4da3e52eabc0adb8120d3c071e6",
+    "src/redactor/plate_tracking.py": "2ffc8c1957de420b3cef1b20f95911522967885b83dedfc5cb600bd45e6b370b",
+    "src/redactor/privacy_entities.py": "99b6718164084342f0de64f6a425d5d34b5810a1a4a1865266ee8bbe0ec7784b",
+    "src/redactor/privacy_evidence.py": "171c49eae26ebbed4f76bbe937acc2c673fc5b6b834b387aa9a8e9c0f809c459",
+    "src/redactor/privacy_gap_recovery.py": "55e0b7eaa71a77d537b4ef578225b06bb39ecbe15606050540ff64075208cb47",
+    "src/redactor/privacy_lifecycle.py": "9bffdcab31bcf4c3bbdb015eb0dd2659b01d9ff0f143834b8dfadc869b4439fd",
+    "src/redactor/privacy_profiles.py": "a6505c6339142bfbd073c6854c2318dfa59ad10797d473d2bf4aaa6369baacb2",
+    "src/redactor/privacy_records.py": "957787e4170eba6d0d61b64622f68089f28a31f78555041f9db70169f040e0f9",
+    "src/redactor/privacy_rendering.py": "a0118c6a97a4a2371f767b2eeea5ac7792d9c3d1c18538e3a3dfb6074ce4847f",
+    "src/redactor/rendering.py": "39c01af56e9334f793c5b0df6f592028e6a0c64b378edaf2ae4a862d26d9a4b0",
+    "src/redactor/review_api_contract.py": "c232b020fdcb6da616072f97d4e85935a7681b2980770ae6366d85c7e6fa5088",
+    "src/redactor/review_bundle.py": "2d3a234e6d31aa1798036fc02057e540bca3f2632de73bbe65145e7c737053bf",
+    "src/redactor/review_corrections.py": "1400e3d48df44bf0ad051e2837cbd79d86832cc993a19f780f4038f9269ce559",
+    "src/redactor/review_finalization.py": "9940424552007e7b9abd1d1a6f9d3070f381fe829d5e77053d67873d673543be",
+    "src/redactor/review_guidance_policy.py": "ca5f8376e38c8af903a527f9cac26ee5fc2a1841f0b452e14f95f27c85b0e0dd",
+    "src/redactor/review_sessions.py": "a3f72d40ef36af806b08936e08178d2bd885b18ee2c965f414f008b0e481f63c",
+    "src/redactor/review_working_state.py": "e8c27d45bb01f0db682d49557a3dbb1a05bc4041a009125790e6849e8298bb54",
+    "src/redactor/review_workspace.py": "e5fe4e45fb225696214b5cfecdb4170b4c00b74bcfb7097a348fa29ba782bec0",
+    "src/redactor/reviewed_regions.py": "ffc3d53b2a7f2638dc01683ec55a1c3afc9acc44cff3a6debe0f453cfb03559a",
+    "src/redactor/scene_evidence.py": "6714d3ae043c5e350e90e4a52cefd0cc5a3ca447bfac1c34a166ed27dc2db8e2",
+    "src/redactor/tracking.py": "730b95577883efe10db92c7c7d7724fe6992b30f997f0814610a4dc3daf706e1"
+  },
+  "question": "How much does temporal processing improve geometric coverage and when does it add excess masking, unresolved intervals or review requirements?",
+  "scenarios": {
+    "A": "dense",
+    "B": "omit 40-42 and 90-98 (3,9 missing; anchor distances 4,10)",
+    "C": "omit 40-42 and 100-117 (3,18 missing; anchor distances 4,19)",
+    "D": "cross at 90, omit front target 88-92 inclusive (distance 6), rear always injected",
+    "E": "genuine score .25 at 60-71; extra .80 false box same size at y=130, x=250 on 20 and x=i-45 on 110-133. No false-box jitter."
+  },
+  "settings": {
+    "applied_render_settings": {
+      "blur_kernel": 51,
+      "duration_tolerance_seconds": 0.25,
+      "frame_count_tolerance": 2,
+      "margin_fraction": 0.15,
+      "margin_pixels": 0,
+      "method": "pixelate",
+      "mode": "preview",
+      "pixel_size": 16,
+      "preview_watermark": false
+    },
+    "eligibility": "Only automatic subset rendered as research preview. F3 full preview scored separately from actual policy records. Excluded tracks and unrenderable gaps retained as evidence only. Validate full span + verify_correspondence(start=0) every decoded pixel, SHA256 of source, settings and ordered plan, output.",
+    "face": {
+      "F3_compiler": {
+        "include_rejected_tracks": true,
+        "include_review_candidate_tracks": true,
+        "recovery_settings": {
+          "competing_identity_distance_norm": 0.35,
+          "conservative_fallback_enabled": false,
+          "deterministic_bridge_margin_fraction": 0.5,
+          "enable_visual_refinement": false,
+          "max_bridge_gap_frames": 180,
+          "max_center_jump_norm": 0.85,
+          "max_keep_overlap_fraction": 0.01,
+          "max_one_sided_gap_frames": 45,
+          "max_raw_disagreement_norm": 1.5,
+          "max_refined_disagreement_norm": 0.75,
+          "max_scale_change": 0.65,
+          "preserve_existing_regions": false,
+          "render_overlay": false,
+          "scene_cut_mean_delta": 45.0,
+          "short_interpolation_gap_frames": 9,
+          "visual_refinement": "none"
+        }
+      },
+      "F3_policy": "redact_all",
+      "F3_review": {
+        "case_id": null,
+        "clip_context_seconds": 0.5,
+        "contact_sheet_max_frames": 9,
+        "context_frames": 18,
+        "created_at": null,
+        "generate_visuals": false,
+        "merge_gap_frames": 12,
+        "object_category": "face",
+        "one_frame_miss_context_frames": 12,
+        "random_sample_count": 3,
+        "random_sample_frame_count": 24,
+        "random_seed": 20260803,
+        "review_render": {
+          "blur_kernel": 51,
+          "margin_fraction": 0.15,
+          "margin_pixels": 0,
+          "method": "pixelate",
+          "pixel_size": 16
+        }
+      },
+      "association": {
+        "center_distance_threshold": 0.75,
+        "iou_threshold": 0.15,
+        "max_frame_distance": 30
+      },
+      "quality": {
+        "confirmation_window": 5,
+        "max_auto_area_fraction": 0.08,
+        "max_auto_synthetic_fraction": 0.4,
+        "min_auto_area_fraction": 0.0005,
+        "min_auto_median_score": 0.3,
+        "min_observed_hits": 3,
+        "min_strong_hits": 2
+      },
+      "renderer": {
+        "blur_kernel": 51,
+        "duration_tolerance_seconds": 0.25,
+        "frame_count_tolerance": 2,
+        "margin_fraction": 0.15,
+        "margin_pixels": 0,
+        "method": "pixelate",
+        "mode": "preview",
+        "pixel_size": 16,
+        "preview_watermark": true
+      },
+      "scene_cut_mean_delta": 45.0,
+      "strong_threshold": 0.3,
+      "tracking": {
+        "F1": {
+          "max_gap_frames": 0,
+          "max_tail_prediction_frames": 0
+        },
+        "F2": {
+          "max_gap_frames": 9,
+          "max_tail_prediction_frames": 3
+        },
+        "F3": {
+          "max_gap_frames": 9,
+          "max_tail_prediction_frames": 3
+        }
+      },
+      "weak_threshold": 0.2
+    },
+    "interventions": [
+      "F0/P0 valid injected primary at or above .30, before association/deduplication",
+      "F1/F2 build_tracks same association reach 30, render_eligible only. F1 zero missing budget and tail, F2 nine missing and three tail. Weak [.20,.30) support only.",
+      "F3 F2 plus actual redact_all compiler per track span. Conditional automatic projection of shared preview excludes unresolved assignments and downstream geometry without accepted automatic/refinement interval. Include all renderable regions only in separate preview. No invented CLI switch.",
+      "P1/P2 production loader, association 45, same shared engine, actual eligible_regions_from_rows only. Missing budgets zero and nine respectively. Plate .25 rejected. Legacy fields unchanged. Reevaluate confirmation under each intervention."
+    ],
+    "plate": {
+      "renderer": {
+        "blur_kernel": 51,
+        "detector_configuration_hash": "7d914438255905e2a249e5bbd30fd6e70eace1e91b57e205bd572d004ffb5a55",
+        "detector_id": "oim_yolov9_s_608",
+        "eligible_provenances": [
+          "plate_detector_observation",
+          "plate_track_interpolation"
+        ],
+        "eligible_statuses": [
+          "accepted_plate_track"
+        ],
+        "margin_fraction": 0.15,
+        "margin_pixels": 0,
+        "method": "pixelate",
+        "movflags": "+faststart",
+        "pixel_format": "yuv420p",
+        "pixel_size": 16,
+        "renderer_id": "plate_redaction_renderer_v1",
+        "tracking_configuration_hash": "27fc564737bf7bf3d2bc5389c4394fe991b5b9e90f9e76789ed0d8231e3dff9d",
+        "video_codec": "libx264"
+      },
+      "renderer_hash": "508146780991e009b1d0683084236d5dce00e4547bd21e1ea7286c6f972ec02d",
+      "shared_evidence": {
+        "category": "license_plate",
+        "component_weights": {
+          "abrupt_jump_penalty": -0.1,
+          "aspect_ratio_consistency": 0.08,
+          "center_motion_consistency": 0.1,
+          "competing_track_penalty": -0.12,
+          "internal_gap_penalty": -0.05,
+          "lower_tail_confidence": 0.07,
+          "mean_confidence": 0.13,
+          "observation_density": 0.12,
+          "persistence": 0.16,
+          "scale_consistency": 0.1,
+          "scene_cut_penalty": -0.15,
+          "screen_lock_risk": -0.2,
+          "source_provenance_support": 0.1
+        },
+        "confirmation_threshold": 0.4,
+        "continuation_threshold": 0.32,
+        "max_aspect_ratio_std": 1.25,
+        "max_center_jump_norm": 4.5,
+        "max_competing_frame_fraction": 0.1,
+        "max_safe_gap_seconds": 0.3,
+        "max_scale_jump": 3.5,
+        "max_stitch_gap_seconds": 0.5,
+        "max_temporary_loss_seconds": 0.75,
+        "min_lower_tail_confidence": 0.3,
+        "min_mean_confidence": 0.35,
+        "min_observation_count": 6,
+        "min_observation_density": 0.1,
+        "min_persistence_seconds": 0.18,
+        "min_review_observation_count": 2,
+        "profile_id": "plate_temporal_evidence_v1",
+        "rejection_threshold": 0.2,
+        "schema_version": "privacy_temporal_evidence.v1",
+        "screen_lock_center_std_norm": 0.035,
+        "screen_lock_min_seconds": 1.0,
+        "screen_lock_review_threshold": 0.75,
+        "screen_lock_size_std_norm": 0.025,
+        "stitch_max_aspect_ratio_delta": 1.75,
+        "stitch_max_center_distance_norm": 2.25,
+        "stitch_max_scale_ratio": 2.25,
+        "temporary_loss_threshold": 0.28,
+        "termination_gap_seconds": 1.5
+      },
+      "shared_evidence_hash": "9938297fdb54d3b3cc0817ec1112fd4ac94689ba93e3d8d55f458a7009535c2f",
+      "spot_check_count": 3,
+      "tracking": {
+        "P1": {
+          "detector_configuration_hash": "7d914438255905e2a249e5bbd30fd6e70eace1e91b57e205bd572d004ffb5a55",
+          "detector_id": "oim_yolov9_s_608",
+          "max_accepted_center_jump_norm": 4.0,
+          "max_accepted_scale_jump": 4.0,
+          "max_area_fraction": 0.08,
+          "max_aspect_ratio": 8.0,
+          "max_association_gap_seconds": 1.5,
+          "max_association_scale_ratio": 3.0,
+          "max_center_distance_norm": 2.75,
+          "max_interpolation_center_distance_norm": 3.0,
+          "max_interpolation_scale_ratio": 2.25,
+          "max_motion_distance_norm": 2.75,
+          "max_safe_interpolation_gap_seconds": 0.0,
+          "min_accepted_observation_density": 0.2,
+          "min_accepted_observations": 6,
+          "min_area_fraction": 4e-05,
+          "min_aspect_ratio": 0.7,
+          "min_association_iou": 0.02,
+          "min_review_observations": 2,
+          "primary_threshold": 0.3,
+          "same_frame_duplicate_center_distance_norm": 0.35,
+          "same_frame_duplicate_iou_threshold": 0.5,
+          "scene_cut_luma_delta": 55.0,
+          "static_overlay_max_center_std_norm": 0.05,
+          "static_overlay_min_observations": 30
+        },
+        "P2": {
+          "detector_configuration_hash": "7d914438255905e2a249e5bbd30fd6e70eace1e91b57e205bd572d004ffb5a55",
+          "detector_id": "oim_yolov9_s_608",
+          "max_accepted_center_jump_norm": 4.0,
+          "max_accepted_scale_jump": 4.0,
+          "max_area_fraction": 0.08,
+          "max_aspect_ratio": 8.0,
+          "max_association_gap_seconds": 1.5,
+          "max_association_scale_ratio": 3.0,
+          "max_center_distance_norm": 2.75,
+          "max_interpolation_center_distance_norm": 3.0,
+          "max_interpolation_scale_ratio": 2.25,
+          "max_motion_distance_norm": 2.75,
+          "max_safe_interpolation_gap_seconds": 0.3,
+          "min_accepted_observation_density": 0.2,
+          "min_accepted_observations": 6,
+          "min_area_fraction": 4e-05,
+          "min_aspect_ratio": 0.7,
+          "min_association_iou": 0.02,
+          "min_review_observations": 2,
+          "primary_threshold": 0.3,
+          "same_frame_duplicate_center_distance_norm": 0.35,
+          "same_frame_duplicate_iou_threshold": 0.5,
+          "scene_cut_luma_delta": 55.0,
+          "static_overlay_max_center_std_norm": 0.05,
+          "static_overlay_min_observations": 30
+        }
+      },
+      "tracking_hashes": {
+        "P1": "581a0a50535e228d0e60e5039782f956bfa7e5faaaf253b08464c7de1ea8a1f7",
+        "P2": "27fc564737bf7bf3d2bc5389c4394fe991b5b9e90f9e76789ed0d8231e3dff9d"
+      }
+    },
+    "primary": {
+      "face": 0.3,
+      "plate": 0.3
+    },
+    "scene": "SceneEvidence (L,R] adjacent mean absolute change strictly greater than threshold. Face BGR 45, plate reduced 64x36 gray 55 plus endpoint veto. Unknown or cut cannot authorize interpolation. Heuristic, no proof of continuity."
+  },
+  "simulation_sha256": "bda53b8c6649c8a11f1297bb3120c8460ed917a5ed06b8db37764bf57c3d6862",
+  "source": {
+    "fps": 30,
+    "frames": 180,
+    "geometry": "Target j=0: top-left x=38+i+dx, y=61+dy+round(10 sin(2\u03c0(i+phase)/90)), ties to even. Face 32x32, plate 50x20. D adds j=1 x=218-i+dx, y=y0+h/2 behind target 0. Subtract intersection from rear required pixels. Visible except where explicitly absent. Truth withheld.",
+    "height": 180,
+    "independent": "Only synthetic invented inputs. A/B/C/E share identical video bytes and true motion; D reuses target 0. Identical files within each comparison. Schema-bound detector_id is a loader key, no inference.",
+    "indices": "0-based inclusive time ranges, no audio, decoded i maps to output i; xyxy integer half-open, x right, y down",
+    "injection": "score .92, amodal box [x+a-u,y+b-v,x+w+a+u,y+h+b+v]. Key first 20 hex SHA256(category/seed/frame/slot), slot 0,1 or 2 false; no identity label, score and coordinates only for estimation. Full row per frame, empty if omitted.",
+    "pixels": "background BGR 28; marker y[8:16), x[8:9+i%80) level 80. Solid target with local checker (x//2+y//2)%2, 1=235 0=45. Second target 1=(220,155,35) 0=(30,62,194).",
+    "profile": "privacy_rendering.video_pipe(task_clip=False), contiguous bgr24 to libx264 veryfast threads:v 1 CRF 23 yuv420p +faststart, source and output; no Final",
+    "rng": "NumPy Generator PCG64(seed), integer draws inclusive: (dx,dy,phase) low [-4,-4,0] high [4,4,89], then (2,180,4) independent uniform (a,b,u,v) low [-3,-3,-2,-2] high [3,3,2,2] before omissions, common random numbers across categories.",
+    "width": 320
+  },
+  "stress": {
+    "absent": "30 frames, visible and observed only 4-25",
+    "cut": "36 frames, omit 10-12, bright 220 and target shifted right 150 on 11,12 only, transitions 11,13",
+    "empty": "30 frames with marker only, no observations",
+    "recipe": "Phase 1C.1 textured target recipes regenerated with common encoder. Same sizes, no jitter, x=40+round(i/2),y=70. Separate from primary.",
+    "seed": 0,
+    "unavailable": "36 frames, omit 10-12, intact continuous media. Only scene reader returns None on 11; F3 consumes upstream veto.",
+    "visible": "30 frames, visible throughout, observe 4-25"
+  },
+  "version": "synthetic.temporal.v1"
+}

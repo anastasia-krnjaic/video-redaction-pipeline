@@ -768,7 +768,13 @@ def validate_plate_review_decisions(tasks_path: Path, decisions_path: Path) -> N
 @click.option("--max-gap-seconds", default=0.30, show_default=True, type=float)
 @click.option("--backward-seconds", default=1.00, show_default=True, type=float)
 @click.option(
-    "--min-auto-median-score", default=0.70, show_default=True, type=click.FloatRange(0, 1)
+    "--min-auto-median-score",
+    default=None,
+    type=click.FloatRange(0, 1),
+    help=(
+        "Minimum median observation score for automatic confirmation. "
+        "Defaults to the selected tracking policy (ADAS: 0.30)."
+    ),
 )
 @click.option(
     "--max-auto-synthetic-fraction",
@@ -804,7 +810,7 @@ def track(
     confirmation_window: int,
     max_gap_seconds: float,
     backward_seconds: float,
-    min_auto_median_score: float,
+    min_auto_median_score: float | None,
     max_auto_synthetic_fraction: float,
     min_auto_area_fraction: float,
     max_auto_area_fraction: float,
@@ -824,6 +830,11 @@ def track(
     resolved_weak_threshold = (
         tracking.DEFAULT_WEAK_THRESHOLD if weak_threshold is None else weak_threshold
     )
+    resolved_min_auto_median_score = (
+        tracking.DEFAULT_MIN_AUTO_MEDIAN_SCORE
+        if min_auto_median_score is None
+        else min_auto_median_score
+    )
     try:
         summary = tracking.run_tracking(
             input_path,
@@ -836,7 +847,7 @@ def track(
             confirmation_window=confirmation_window,
             max_gap_seconds=max_gap_seconds,
             backward_seconds=backward_seconds,
-            min_auto_median_score=min_auto_median_score,
+            min_auto_median_score=resolved_min_auto_median_score,
             max_auto_synthetic_fraction=max_auto_synthetic_fraction,
             min_auto_area_fraction=min_auto_area_fraction,
             max_auto_area_fraction=max_auto_area_fraction,

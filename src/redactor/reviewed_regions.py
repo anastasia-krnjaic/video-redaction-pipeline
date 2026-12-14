@@ -44,9 +44,7 @@ REVISION_SCHEMA_VERSION = "latest_reviewed_revision.v1"
 PUBLICATION_SCHEMA_VERSION = "latest_reviewed_publication.v1"
 CURRENT_POINTER_SCHEMA_VERSION = "latest_reviewed_current_pointer.v1"
 CURRENT_POINTER_INDEX_SCHEMA_VERSION = "latest_reviewed_current_pointer_index.v1"
-LATEST_REVIEWED_MATERIALIZATION_IMPLEMENTATION_ID = (
-    "latest_reviewed_materialization.v2.frame_centered_seek_cache_identity.v1"
-)
+LATEST_REVIEWED_MATERIALIZATION_IMPLEMENTATION_ID = "latest_reviewed_materialization.v3"
 SUPPORTED_PUBLICATION_STATUSES = {"supported", "ready"}
 WORKSPACE_PUBLICATION_IDENTITY_KEYS = {
     "publication_mode",
@@ -414,6 +412,71 @@ def _file_signatures(paths: Any) -> tuple[tuple[Any, ...], ...]:
     return tuple(signatures)
 
 
+def validation_artifact_hash(
+    media_validation: dict[str, Any],
+    region_validation: dict[str, Any],
+    regions_hash: str,
+) -> str:
+    return stable_hash(
+        {
+            "media_validation": media_validation,
+            "region_validation": region_validation,
+            "reviewed_regions_sha256": regions_hash,
+        }
+    )
+
+
+def validate_and_write_latest_evidence(
+    temp_root: Path,
+    source_path: Path,
+    records: list[PrivacyRegionRecord],
+    *,
+    settings: Any,
+    fps: float,
+    source_hash: str,
+    video_hash: str,
+    regions_hash: str,
+    media_validation: dict[str, Any],
+    region_validation: dict[str, Any],
+) -> str:
+    """Both an Automatic copy and a fresh render must match the compiled plan."""
+    try:
+        if media_validation.get("passed") is not True:
+            raise ReviewedRegionCompilationError("Latest reviewed full-span validation failed")
+        count = media_validation["expected_frame_count"]
+        plan = privacy_rendering.regions_by_frame(records)
+        plan_hash = privacy_rendering.plan_sha256(plan, settings)
+        result = privacy_rendering.verify_correspondence(
+            source_path,
+            temp_root / "latest_reviewed.mp4",
+            plan,
+            settings=settings,
+            expected_frame_count=count,
+            fps=fps,
+        )
+        if (
+            region_validation.get("passed") is not True
+            or result.get("passed") is not True
+            or result.get("schema_version") != privacy_rendering.CORRESPONDENCE_VERSION
+            or result.get("task_clip") is not False
+            or result.get("start_frame") != 0
+            or result.get("fps") != fps
+            or result.get("expected_frame_count") != count
+            or result.get("checked_frame_count") != count
+            or result.get("source_sha256") != source_hash
+            or result.get("output_sha256") != video_hash
+            or result.get("plan_sha256") != plan_hash
+        ):
+            raise ReviewedRegionCompilationError("Latest reviewed correspondence validation failed")
+        region_validation["correspondence"] = result
+        write_json(temp_root / "media_validation.json", media_validation)
+        write_json(temp_root / "region_validation.json", region_validation)
+        return validation_artifact_hash(media_validation, region_validation, regions_hash)
+    except Exception:
+        shutil.rmtree(temp_root, ignore_errors=True)
+        raise
+
+
 def materialize_latest_reviewed_revision(
     package_root: Path,
     session_dir: Path,
@@ -521,14 +584,17 @@ def materialize_latest_reviewed_revision(
 
     video_hash = media.sha256_file(output_path)
     regions_hash = media.sha256_file(regions_path)
-    write_json(temp_root / "media_validation.json", media_validation)
-    write_json(temp_root / "region_validation.json", region_validation)
-    validation_hash = stable_hash(
-        {
-            "media_validation": media_validation,
-            "region_validation": region_validation,
-            "reviewed_regions_sha256": regions_hash,
-        }
+    validation_hash = validate_and_write_latest_evidence(
+        temp_root,
+        source_path,
+        reviewed_regions,
+        settings=settings,
+        fps=fps,
+        source_hash=source_hash,
+        video_hash=video_hash,
+        regions_hash=regions_hash,
+        media_validation=media_validation,
+        region_validation=region_validation,
     )
     revision_manifest = {
         "active_corrections_hash": provenance["reviewed_region_identity"][
@@ -616,7 +682,7 @@ def materialize_latest_reviewed_revision(
         revision_root.parent.mkdir(parents=True, exist_ok=True)
         os.replace(temp_root, revision_root)
         maybe_inject_failure("after_immutable_revision_move")
-    validate_revision_artifacts(revision_root, revision_manifest)
+    validate_latest_revision(revision_root, revision_manifest)
 
     published_paths = {
         "media_validation": revision_root / "media_validation.json",
@@ -839,7 +905,15 @@ def publish_automatic_reuse_latest_reviewed_revision(
         package_root,
         *Path(str(manifest.source_path or "")).parts,
     )
-    source_hash = manifest.source_video_hash or media.sha256_file(source_path)
+    source_hash = media.sha256_file(source_path)
+    if manifest.source_video_hash and source_hash != manifest.source_video_hash:
+        raise ReviewedRegionCompilationError(f"{case_id}: source hash mismatch")
+    source_info = media.probe_media(source_path)
+    fps = (
+        rational_to_float(source_info.video_stream.nominal_frame_rate)
+        or rational_to_float(manifest.fps)
+        or 30.0
+    )
 
     reviewed_hash = str(provenance["reviewed_region_set_sha256"])
     revision_id = f"latest_reviewed_{reviewed_hash[:16]}"
@@ -861,46 +935,55 @@ def publish_automatic_reuse_latest_reviewed_revision(
     regions_path = temp_root / "reviewed_regions.jsonl"
     review_finalization.write_privacy_region_records(regions_path, reviewed_regions)
     output_path = temp_root / "latest_reviewed.mp4"
-    try:
-        os.link(automatic_path, output_path)
-        reuse_mode = "hardlink"
-    except OSError:
-        shutil.copy2(automatic_path, output_path)
-        reuse_mode = "verified_copy"
+    shutil.copy2(automatic_path, output_path)
+    reuse_mode = "verified_copy"
     video_hash = media.sha256_file(output_path)
     if video_hash != automatic_hash:
         shutil.rmtree(temp_root, ignore_errors=True)
         raise ReviewedRegionCompilationError(f"{case_id}: Automatic reuse media hash mismatch")
     regions_hash = media.sha256_file(regions_path)
-    media_validation = {
+    media_validation = privacy_rendering.validate_full_span_output(
+        source_path,
+        output_path,
+        expected_frame_count=expected_frame_count,
+        expected_width=source_info.video_stream.width,
+        expected_height=source_info.video_stream.height,
+        expected_fps=fps,
+        source_has_audio=source_info.audio_stream is not None,
+    ) | {
         "automatic_media_sha256": automatic_hash,
         "automatic_reuse_mode": reuse_mode,
-        "expected_frame_count": expected_frame_count,
-        "expected_height": manifest.height,
-        "expected_width": manifest.width,
         "observed_frame_count": observed_frames or expected_frame_count,
         "observed_height": automatic_info.video_stream.height,
         "observed_width": automatic_info.video_stream.width,
-        "passed": True,
-        "schema_version": "latest_reviewed_automatic_reuse_media_validation.v1",
-        "source_has_audio": automatic_info.audio_stream is not None,
+        "schema_version": "latest_reviewed_automatic_reuse_media_validation.v2",
+        "source_has_audio": source_info.audio_stream is not None,
         "validation_mode": "automatic_reuse_publication",
     }
-    region_validation = {
+    region_validation = privacy_rendering.verify_rendered_regions(
+        source_path,
+        output_path,
+        [record.to_render_region() for record in reviewed_regions],
+        settings=settings,
+        frame_width=source_info.video_stream.width,
+        frame_height=source_info.video_stream.height,
+    ) | {
         "automatic_reuse": True,
-        "passed": True,
         "rendered_region_count": len(reviewed_regions),
-        "schema_version": "latest_reviewed_automatic_reuse_region_validation.v1",
+        "schema_version": "latest_reviewed_automatic_reuse_region_validation.v2",
         "validation_mode": "automatic_reuse_publication",
     }
-    write_json(temp_root / "media_validation.json", media_validation)
-    write_json(temp_root / "region_validation.json", region_validation)
-    validation_hash = stable_hash(
-        {
-            "media_validation": media_validation,
-            "region_validation": region_validation,
-            "reviewed_regions_sha256": regions_hash,
-        }
+    validation_hash = validate_and_write_latest_evidence(
+        temp_root,
+        source_path,
+        reviewed_regions,
+        settings=settings,
+        fps=fps,
+        source_hash=source_hash,
+        video_hash=video_hash,
+        regions_hash=regions_hash,
+        media_validation=media_validation,
+        region_validation=region_validation,
     )
     revision_manifest = {
         "accepted_working_state_revision": accepted_revision,
@@ -985,7 +1068,7 @@ def publish_automatic_reuse_latest_reviewed_revision(
     else:
         revision_root.parent.mkdir(parents=True, exist_ok=True)
         os.replace(temp_root, revision_root)
-    validate_revision_artifacts(revision_root, revision_manifest)
+    validate_latest_revision(revision_root, revision_manifest)
 
     published_paths = {
         "media_validation": revision_root / "media_validation.json",
@@ -2488,12 +2571,14 @@ def source_timestamp_seconds(
 def render_configuration_payload(settings: Any) -> dict[str, Any]:
     return {
         "blur_kernel": settings.normalized_blur_kernel,
+        "correspondence_version": privacy_rendering.CORRESPONDENCE_VERSION,
         "implementation_id": LATEST_REVIEWED_MATERIALIZATION_IMPLEMENTATION_ID,
         "margin_fraction": settings.margin_fraction,
         "margin_pixels": settings.margin_pixels,
         "method": settings.method,
         "mode": settings.mode,
         "pixel_size": settings.pixel_size,
+        "preview_watermark": settings.preview_watermark,
         "renderer_schema_version": privacy_rendering.SCHEMA_VERSION,
     }
 
@@ -2795,7 +2880,7 @@ def validate_current_pointer(
             raise ReviewedRegionCompilationError(f"Latest reviewed pointer {key} mismatch")
     if revision_manifest.get("case_id") != pointer_case_id:
         raise ReviewedRegionCompilationError("Latest reviewed pointer case mismatch")
-    validate_revision_artifacts(revision_manifest_path.parent, revision_manifest)
+    validate_latest_revision(revision_manifest_path.parent, revision_manifest)
     workspace_manifest_path = package_root / "workspace_manifest.json"
     if pointer.get("workspace_manifest_sha256") != media.sha256_file(workspace_manifest_path):
         raise ReviewedRegionCompilationError("Latest reviewed workspace manifest hash mismatch")
@@ -2974,6 +3059,35 @@ def validate_reviewed_regions_artifact_binding(
         "revision_id": revision_manifest.get("revision_id"),
         "source_sha256": revision_manifest.get("source_sha256"),
     }
+
+
+def validate_latest_revision(revision_root: Path, manifest: dict[str, Any]) -> None:
+    """Require current evidence for publication/reuse, not historical geometry audits."""
+    validate_revision_artifacts(revision_root, manifest)
+    media_check = json.loads((revision_root / manifest["media_validation"]).read_text())
+    regions_check = json.loads((revision_root / manifest["region_validation"]).read_text())
+    result = regions_check.get("correspondence") or {}
+    configuration = manifest.get("render_configuration") or {}
+    if (
+        media_check.get("passed") is not True
+        or regions_check.get("passed") is not True
+        or not isinstance(result, dict)
+        or result.get("passed") is not True
+        or result.get("schema_version") != privacy_rendering.CORRESPONDENCE_VERSION
+        or result.get("task_clip") is not False
+        or result.get("start_frame") != 0
+        or result.get("expected_frame_count") != manifest.get("rendered_frame_count")
+        or configuration.get("correspondence_version") != result.get("schema_version")
+        or stable_hash(configuration) != manifest.get("renderer_configuration_sha256")
+        or result.get("checked_frame_count") != manifest.get("rendered_frame_count")
+        or result.get("checked_frame_count") != media_check.get("expected_frame_count")
+        or result.get("source_sha256") != manifest.get("source_sha256")
+        or result.get("output_sha256") != manifest.get("video_artifact_sha256")
+        or not result.get("plan_sha256")
+        or validation_artifact_hash(media_check, regions_check, manifest["reviewed_regions_sha256"])
+        != manifest.get("validation_artifact_sha256")
+    ):
+        raise ReviewedRegionCompilationError("Latest reviewed correspondence evidence mismatch")
 
 
 def validate_revision_artifacts(

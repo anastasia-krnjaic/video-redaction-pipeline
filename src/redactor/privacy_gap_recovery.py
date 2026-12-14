@@ -12,7 +12,13 @@ import numpy as np
 
 from redactor import media
 from redactor.detection import rational_to_float
-from redactor.tracking import normalized_center_distance
+from redactor.scene_evidence import SceneEvidence, VideoFrameProvider
+from redactor.tracking import (
+    DEFAULT_SCENE_CUT_MEAN_DELTA,
+    SCENE_CUT,
+    SCENE_UNAVAILABLE,
+    normalized_center_distance,
+)
 
 SCHEMA_VERSION = "1.0"
 
@@ -82,6 +88,7 @@ class TrackSourceBox:
     detector_id: str | None = None
     candidate_id: str | None = None
     quality_status: str | None = None
+    scene_checked: bool = False
 
     @property
     def privacy_provenance(self) -> str:
@@ -184,7 +191,7 @@ class PrivacyGapRecoverySettings:
     max_scale_change: float = 0.65
     max_keep_overlap_fraction: float = 0.01
     competing_identity_distance_norm: float = 0.35
-    scene_cut_mean_delta: float = 45.0
+    scene_cut_mean_delta: float = DEFAULT_SCENE_CUT_MEAN_DELTA
     deterministic_bridge_margin_fraction: float = 0.50
     enable_visual_refinement: bool = False
     visual_refinement: str = "none"
@@ -280,27 +287,6 @@ class OpenCVMILTracker:
     def update(self, frame: np.ndarray) -> tuple[bool, Box | None]:
         ok, rect = self._tracker.update(frame)
         return bool(ok), xywh_to_xyxy(rect) if ok else None
-
-
-class VideoFrameProvider:
-    def __init__(self, video_path: Path):
-        self.video_path = video_path
-        self._capture = cv.VideoCapture(str(video_path))
-        if not self._capture.isOpened():
-            raise ValueError(f"could not open video: {video_path}")
-        self._cache: dict[int, np.ndarray] = {}
-
-    def frame(self, frame_index: int) -> np.ndarray:
-        if frame_index not in self._cache:
-            self._capture.set(cv.CAP_PROP_POS_FRAMES, frame_index)
-            ok, frame = self._capture.read()
-            if not ok:
-                raise ValueError(f"could not read frame {frame_index} from {self.video_path}")
-            self._cache[frame_index] = frame
-        return self._cache[frame_index].copy()
-
-    def release(self) -> None:
-        self._capture.release()
 
 
 class NoRefinementStrategy:
@@ -575,8 +561,21 @@ def recover_privacy_gaps(
     frame_size: tuple[int, int],
     settings: PrivacyGapRecoverySettings,
     tracker_factory: TrackerFactory,
+    scene_evidence: SceneEvidence | None = None,
+    blocked_frames: dict[int, str] | None = None,
 ) -> RecoveryResult:
+    """Do not treat unchecked legacy interpolation or blocked spans as anchors."""
     settings.validate()
+    scene_evidence = scene_evidence or SceneEvidence(
+        frame_provider.frame, settings.scene_cut_mean_delta
+    )
+    blocked_frames = blocked_frames or {}
+    target_boxes = {
+        frame: box
+        for frame, box in target_boxes.items()
+        if box.source_provenance != "interpolated"
+        or (box.scene_checked and frame not in blocked_frames)
+    }
     regions_by_frame: dict[int, list[PrivacyRegion]] = {
         frame_index: [] for frame_index in range(frame_start, frame_end + 1)
     }
@@ -591,7 +590,22 @@ def recover_privacy_gaps(
         frame_start=frame_start,
         frame_end=frame_end,
     ):
-        if settings.preserve_existing_regions and gap_has_preserved_regions(
+        blocked_reason = next(
+            (
+                blocked_frames[frame]
+                for frame in range(interval.frame_start, interval.frame_end + 1)
+                if frame in blocked_frames
+            ),
+            None,
+        )
+        if blocked_reason:
+            decision = unresolved_decision(
+                interval,
+                strategy=PROVENANCE_INTERPOLATION,
+                status=DECISION_NEEDS_REVIEW,
+                reason=blocked_reason,
+            )
+        elif settings.preserve_existing_regions and gap_has_preserved_regions(
             preserved_regions,
             interval.frame_start,
             interval.frame_end,
@@ -601,6 +615,7 @@ def recover_privacy_gaps(
             decision = recover_interval(
                 interval,
                 frame_provider=frame_provider,
+                scene_evidence=scene_evidence,
                 keep_boxes_by_frame=keep_boxes_by_frame,
                 competing_boxes_by_frame=competing_boxes_by_frame,
                 frame_size=frame_size,
@@ -627,6 +642,7 @@ def recover_interval(
     frame_size: tuple[int, int],
     settings: PrivacyGapRecoverySettings,
     tracker_factory: TrackerFactory,
+    scene_evidence: SceneEvidence | None = None,
 ) -> IntervalDecision:
     reasons: list[str] = []
     if interval.frame_count > settings.max_bridge_gap_frames:
@@ -637,6 +653,9 @@ def recover_interval(
             reason="gap_duration_exceeds_max_bridge_gap_frames",
         )
     if interval.left_anchor is not None and interval.right_anchor is not None:
+        scene_evidence = scene_evidence or SceneEvidence(
+            frame_provider.frame, settings.scene_cut_mean_delta
+        )
         if (
             interval.frame_count <= settings.short_interpolation_gap_frames
             and normalized_center_distance(
@@ -646,6 +665,7 @@ def recover_interval(
         ):
             return interpolate_interval(
                 interval,
+                scene_evidence=scene_evidence,
                 keep_boxes_by_frame=keep_boxes_by_frame,
                 competing_boxes_by_frame=competing_boxes_by_frame,
                 frame_size=frame_size,
@@ -654,6 +674,7 @@ def recover_interval(
         return bidirectional_interval(
             interval,
             frame_provider=frame_provider,
+            scene_evidence=scene_evidence,
             keep_boxes_by_frame=keep_boxes_by_frame,
             competing_boxes_by_frame=competing_boxes_by_frame,
             frame_size=frame_size,
@@ -700,6 +721,7 @@ def interpolate_interval(
     competing_boxes_by_frame: dict[int, list[TrackSourceBox]],
     frame_size: tuple[int, int],
     settings: PrivacyGapRecoverySettings,
+    scene_evidence: SceneEvidence | None = None,
 ) -> IntervalDecision:
     if interval.left_anchor is None or interval.right_anchor is None:
         return unresolved_decision(
@@ -707,6 +729,18 @@ def interpolate_interval(
             strategy=PROVENANCE_INTERPOLATION,
             status=DECISION_REJECTED,
             reason="interpolation_requires_two_anchors",
+        )
+    status = (
+        scene_evidence.check(interval.left_anchor.frame_index, interval.right_anchor.frame_index)
+        if scene_evidence is not None
+        else "unavailable"
+    )
+    if status != "checked":
+        return unresolved_decision(
+            interval,
+            strategy=PROVENANCE_INTERPOLATION,
+            status=DECISION_NEEDS_REVIEW,
+            reason=SCENE_CUT if status == "cut" else SCENE_UNAVAILABLE,
         )
     regions = []
     previous_box = interval.left_anchor.bbox_xyxy
@@ -761,6 +795,7 @@ def bidirectional_interval(
     frame_size: tuple[int, int],
     settings: PrivacyGapRecoverySettings,
     tracker_factory: TrackerFactory,
+    scene_evidence: SceneEvidence | None = None,
 ) -> IntervalDecision:
     del tracker_factory
     if interval.left_anchor is None or interval.right_anchor is None:
@@ -778,12 +813,19 @@ def bidirectional_interval(
         frame_size=frame_size,
         settings=settings,
     )
-    scene_cut_frames = detect_scene_cuts(
-        frame_provider,
-        frame_start=interval.left_anchor.frame_index,
-        frame_end=interval.right_anchor.frame_index,
-        threshold=settings.scene_cut_mean_delta,
+    scene_evidence = scene_evidence or SceneEvidence(
+        frame_provider.frame, settings.scene_cut_mean_delta
     )
+    status = scene_evidence.check(
+        interval.left_anchor.frame_index, interval.right_anchor.frame_index
+    )
+    if status == "unavailable":
+        return unresolved_decision(
+            interval,
+            strategy=PROVENANCE_BIDIRECTIONAL_BRIDGE,
+            status=DECISION_NEEDS_REVIEW,
+            reason=SCENE_UNAVAILABLE,
+        )
     for frame_index in range(interval.frame_start, interval.frame_end + 1):
         region = deterministic_bidirectional_region(
             interval,
@@ -793,17 +835,20 @@ def bidirectional_interval(
             competing_boxes=competing_boxes_by_frame.get(frame_index, []),
             frame_size=frame_size,
             settings=settings,
-            scene_cut=frame_index in scene_cut_frames,
+            scene_cut=frame_index in scene_evidence.cuts,
         )
         if region.bbox_xyxy is not None:
             previous_box = region.bbox_xyxy
         regions.append(region)
-    return interval_decision_for_regions(
+    decision = interval_decision_for_regions(
         interval,
         strategy=PROVENANCE_BIDIRECTIONAL_BRIDGE,
         regions=regions,
         used_refinement=False,
     )
+    if status == "cut" and SCENE_CUT not in decision.reasons:
+        decision.reasons.append(SCENE_CUT)
+    return decision
 
 
 def one_sided_interval(
@@ -1078,7 +1123,7 @@ def safety_reasons(
     if not box_inside_frame(box, width, height):
         reasons.append("out_of_frame_box")
     if scene_cut:
-        reasons.append("scene_cut_inside_gap")
+        reasons.append(SCENE_CUT)
     if (
         raw_disagreement_norm is not None
         and raw_disagreement_norm > settings.max_raw_disagreement_norm
@@ -1510,15 +1555,10 @@ def detect_scene_cuts(
     frame_end: int,
     threshold: float,
 ) -> set[int]:
-    scene_cuts = set()
-    previous = frame_provider.frame(frame_start)
-    for frame_index in range(frame_start + 1, frame_end + 1):
-        current = frame_provider.frame(frame_index)
-        delta = float(np.mean(np.abs(current.astype(np.int16) - previous.astype(np.int16))))
-        if delta > threshold:
-            scene_cuts.add(frame_index)
-        previous = current
-    return scene_cuts
+    evidence = SceneEvidence(frame_provider.frame, threshold)
+    if evidence.check(frame_start, frame_end) == "unavailable":
+        raise ValueError(SCENE_UNAVAILABLE)
+    return evidence.cuts
 
 
 def load_track_records(path: Path) -> dict[int, list[TrackSourceBox]]:
@@ -1542,6 +1582,7 @@ def load_track_records(path: Path) -> dict[int, list[TrackSourceBox]]:
                         detector_id=box.get("detector_id"),
                         candidate_id=box.get("candidate_id"),
                         quality_status=box.get("quality_status"),
+                        scene_checked=box.get("scene_checked") is True,
                     )
                 )
             records[frame_index] = boxes

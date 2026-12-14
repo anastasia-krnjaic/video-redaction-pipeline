@@ -14,6 +14,7 @@ import numpy as np
 from redactor import media
 from redactor.detection import rational_to_float
 from redactor.models import TrackBox
+from redactor.scene_evidence import SceneEvidence, VideoFrameProvider
 
 SCHEMA_VERSION = "1.0"
 
@@ -23,6 +24,7 @@ DEFAULT_MIN_OBSERVED_HITS = 3
 DEFAULT_MIN_STRONG_HITS = 2
 DEFAULT_CONFIRMATION_WINDOW = 5
 DEFAULT_MAX_GAP_SECONDS = 0.30
+DEFAULT_SCENE_CUT_MEAN_DELTA = 45.0
 DEFAULT_BACKWARD_SECONDS = 1.00
 DEFAULT_MIN_AUTO_MEDIAN_SCORE = 0.30
 DEFAULT_MAX_AUTO_SYNTHETIC_FRACTION = 0.40
@@ -39,6 +41,8 @@ OBSERVED_PROVENANCES = {"observed_strong", "observed_weak", "manual"}
 AUTO_CONFIRMED = "auto_confirmed"
 REVIEW_CANDIDATE = "review_candidate"
 REJECTED = "rejected"
+SCENE_CUT = "scene_cut_inside_gap"
+SCENE_UNAVAILABLE = "scene_evidence_unavailable"
 
 
 @dataclass(frozen=True)
@@ -139,9 +143,10 @@ class TrackQuality:
     median_area_fraction: float
     synthetic_fraction: float
     quality_gate_failures: tuple[str, ...]
+    blocked_intervals: tuple[ReviewFlag, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "first_frame": self.first_frame,
             "interpolated_boxes": self.interpolated_boxes,
             "last_frame": self.last_frame,
@@ -160,6 +165,9 @@ class TrackQuality:
             "track_id": self.track_id,
             "weak_hits": self.weak_hits,
         }
+        if self.blocked_intervals:
+            payload["blocked_intervals"] = [flag.to_dict() for flag in self.blocked_intervals]
+        return payload
 
 
 @dataclass
@@ -266,19 +274,21 @@ def run_tracking(
         center_distance_threshold=association_center_distance,
         max_frame_distance=max(confirmation_window, max_gap_frames + 1, backward_frames, 1),
     )
-    result = build_tracks(
-        detections,
-        manual_seeds=manual_seeds,
-        frame_count=frame_count,
-        strong_threshold=strong_threshold,
-        max_gap_frames=max_gap_frames,
-        max_tail_prediction_frames=max_tail_prediction_frames,
-        fps=fps,
-        width=source_info.video_stream.width,
-        height=source_info.video_stream.height,
-        quality_settings=quality_settings,
-        association_settings=association_settings,
-    )
+    with VideoFrameProvider(input_video) as provider:
+        result = build_tracks(
+            detections,
+            manual_seeds=manual_seeds,
+            frame_count=frame_count,
+            strong_threshold=strong_threshold,
+            max_gap_frames=max_gap_frames,
+            max_tail_prediction_frames=max_tail_prediction_frames,
+            fps=fps,
+            width=source_info.video_stream.width,
+            height=source_info.video_stream.height,
+            quality_settings=quality_settings,
+            association_settings=association_settings,
+            scene_evidence=SceneEvidence(provider.frame, DEFAULT_SCENE_CUT_MEAN_DELTA),
+        )
     frames_processed = write_tracking_outputs(
         input_video,
         output_dir=output_dir,
@@ -449,7 +459,9 @@ def build_tracks(
     height: int,
     quality_settings: QualitySettings | None = None,
     association_settings: AssociationSettings | None = None,
+    scene_evidence: SceneEvidence | None = None,
 ) -> TrackingResult:
+    """Without pixels, interpolated boxes are geometry-only and never render eligible."""
     if quality_settings is None:
         quality_settings = QualitySettings(
             DEFAULT_MIN_OBSERVED_HITS,
@@ -486,6 +498,7 @@ def build_tracks(
         height=height,
         quality_settings=quality_settings,
         association_settings=association_settings,
+        scene_evidence=scene_evidence,
     )
 
 
@@ -600,6 +613,7 @@ def finalize_tracks(
     height: int,
     quality_settings: QualitySettings,
     association_settings: AssociationSettings,
+    scene_evidence: SceneEvidence | None = None,
 ) -> TrackingResult:
     frame_boxes: dict[int, list[TrackBox]] = {frame_index: [] for frame_index in range(frame_count)}
     review_flags = [
@@ -639,6 +653,7 @@ def finalize_tracks(
             track,
             max_gap_frames=max_gap_frames,
             association_settings=association_settings,
+            scene_evidence=scene_evidence,
         )
         maximum_filled_gap_frames = max(maximum_filled_gap_frames, longest_gap)
 
@@ -654,6 +669,7 @@ def finalize_tracks(
                 track,
                 max_gap_frames=max_gap_frames,
                 association_settings=association_settings,
+                scene_evidence=scene_evidence,
             )
             maximum_filled_gap_frames = max(maximum_filled_gap_frames, longest_gap)
 
@@ -705,6 +721,11 @@ def finalize_tracks(
                 height=height,
                 interpolated_count=len(interpolated_boxes),
                 predicted_count=len(predicted_boxes),
+                blocked_intervals=tuple(
+                    flag
+                    for flag in interpolation_flags
+                    if flag.type in {SCENE_CUT, SCENE_UNAVAILABLE}
+                ),
             )
         )
 
@@ -828,6 +849,7 @@ def plan_internal_interpolation(
     *,
     max_gap_frames: int,
     association_settings: AssociationSettings,
+    scene_evidence: SceneEvidence | None = None,
 ) -> tuple[list[TrackBox], list[ReviewFlag], int]:
     if track.quality_status == REJECTED:
         return [], [], 0
@@ -844,6 +866,25 @@ def plan_internal_interpolation(
             right.bbox_xyxy,
             association_settings,
         ):
+            status = (
+                scene_evidence.check(left.frame_index, right.frame_index)
+                if scene_evidence is not None
+                else "unavailable"
+            )
+            if status != "checked":
+                flags.append(
+                    ReviewFlag(
+                        SCENE_CUT if status == "cut" else SCENE_UNAVAILABLE,
+                        left.frame_index + 1,
+                        right.frame_index - 1,
+                        track.track_id,
+                        "scene cut detected between anchors"
+                        if status == "cut"
+                        else "scene continuity could not be checked between anchors",
+                    )
+                )
+                if scene_evidence is not None:
+                    continue
             longest_gap = max(longest_gap, gap)
             for frame_index in range(left.frame_index + 1, right.frame_index):
                 fraction = (frame_index - left.frame_index) / (right.frame_index - left.frame_index)
@@ -855,6 +896,7 @@ def plan_internal_interpolation(
                         score=None,
                         bbox=interpolate_bbox(left.bbox_xyxy, right.bbox_xyxy, fraction),
                         frame_index=frame_index,
+                        scene_checked=status == "checked",
                     )
                 )
             flags.append(
@@ -863,7 +905,9 @@ def plan_internal_interpolation(
                     left.frame_index + 1,
                     right.frame_index - 1,
                     track.track_id,
-                    "short internal gap filled by interpolation",
+                    "short internal gap filled by interpolation"
+                    if status == "checked"
+                    else "unchecked interpolation for diagnostic preview only",
                 )
             )
     return interpolated, flags, longest_gap
@@ -998,6 +1042,7 @@ def make_track_box(
     score: float | None,
     bbox: tuple[int, int, int, int],
     frame_index: int | None = None,
+    scene_checked: bool = False,
 ) -> TrackBox:
     return TrackBox(
         frame_index=observation.frame_index if frame_index is None else frame_index,
@@ -1007,7 +1052,8 @@ def make_track_box(
         provenance=provenance,
         track_state=track.lifecycle_state,
         quality_status=track.quality_status,
-        render_eligible=track.render_eligible,
+        render_eligible=track.render_eligible and (provenance != "interpolated" or scene_checked),
+        scene_checked=scene_checked,
         action=observation.action or track.action,
         detector_id=observation.detector_id,
         candidate_id=observation.candidate_id,
@@ -1026,6 +1072,7 @@ def quality_summary_for_track(
     height: int,
     interpolated_count: int,
     predicted_count: int,
+    blocked_intervals: tuple[ReviewFlag, ...] = (),
 ) -> TrackQuality:
     observations = track.sorted_observations
     scores = [item.score for item in observations if item.score is not None]
@@ -1046,6 +1093,7 @@ def quality_summary_for_track(
         median_area_fraction=median_area_fraction(observations, width=width, height=height),
         synthetic_fraction=synthetic_fraction(len(observations), synthetic_count),
         quality_gate_failures=tuple(sorted(track.quality_gate_failures)),
+        blocked_intervals=blocked_intervals,
     )
 
 

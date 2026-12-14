@@ -6,7 +6,9 @@ import math
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from statistics import mean
 from typing import Any
@@ -27,6 +29,7 @@ from redactor.privacy_records import (
     GapDecisionRecord,
     TemporalRegion,
 )
+from redactor.scene_evidence import SceneEvidence, SceneStatus, read_frame
 
 SCHEMA_VERSION = "plate_tracking.v1"
 
@@ -39,6 +42,7 @@ PROVENANCE_REVIEWED_CORRECTION = "reviewed_plate_correction"
 ACCEPTED_TRACK = "accepted_plate_track"
 NEEDS_REVIEW = "needs_review"
 REJECTED_NOISE = "rejected_noise_track"
+OBSERVATION_BOUNDARY = "unresolved_plate_observation_boundary"
 
 DEFAULT_MAX_ASSOCIATION_GAP_SECONDS = 1.50
 DEFAULT_MAX_SAFE_INTERPOLATION_GAP_SECONDS = 0.30
@@ -67,6 +71,14 @@ TRACK_ID_PREFIX = "plate_track"
 
 @dataclass(frozen=True)
 class PlateTrackingConfig:
+    """Detector binding, geometry, association and bounded interpolation settings.
+
+    Confirmation uses the separately hashed ``default_evidence_config()``.
+    Legacy confirmation fields below remain serialized for artifact compatibility;
+    they do not override the active shared evidence engine. See
+    ``docs/TRACKING_CONFIGURATION.md`` for the field-to-stage mapping.
+    """
+
     detector_id: str = plate_detection.DETECTOR_ID
     detector_configuration_hash: str = plate_detection.OIMPlateDetectorConfig().configuration_hash()
     primary_threshold: float = plate_detection.DEFAULT_PRIMARY_THRESHOLD
@@ -84,11 +96,15 @@ class PlateTrackingConfig:
     max_area_fraction: float = DEFAULT_MAX_AREA_FRACTION
     same_frame_duplicate_iou_threshold: float = DEFAULT_DUPLICATE_IOU_THRESHOLD
     same_frame_duplicate_center_distance_norm: float = DEFAULT_DUPLICATE_CENTER_DISTANCE_NORM
+    # Legacy classify_track inputs, retained in validation/serialization/hashes.
+    # Active confirmation is configured by default_evidence_config(), not these fields.
     min_accepted_observations: int = DEFAULT_MIN_ACCEPTED_OBSERVATIONS
     min_review_observations: int = DEFAULT_MIN_REVIEW_OBSERVATIONS
     min_accepted_observation_density: float = DEFAULT_MIN_ACCEPTED_OBSERVATION_DENSITY
     max_accepted_center_jump_norm: float = DEFAULT_MAX_ACCEPTED_CENTER_JUMP_NORM
     max_accepted_scale_jump: float = DEFAULT_MAX_ACCEPTED_SCALE_JUMP
+    # Also used by the legacy diagnostic summary with a fresh default config;
+    # these are not the shared engine's screen-lock gates.
     static_overlay_min_observations: int = DEFAULT_STATIC_OVERLAY_MIN_OBSERVATIONS
     static_overlay_max_center_std_norm: float = DEFAULT_STATIC_OVERLAY_MAX_CENTER_STD_NORM
     scene_cut_luma_delta: float = DEFAULT_SCENE_CUT_LUMA_DELTA
@@ -377,6 +393,11 @@ def default_config() -> PlateTrackingConfig:
 
 
 def default_evidence_config() -> privacy_evidence.TemporalEvidenceConfiguration:
+    """Return the active plate confirmation, hysteresis and promotion policy.
+
+    This policy has its own evidence configuration hash. It is not derived from
+    the legacy confirmation fields in PlateTrackingConfig.
+    """
     return privacy_evidence.TemporalEvidenceConfiguration(
         profile_id="plate_temporal_evidence_v1",
         category=CATEGORY,
@@ -544,7 +565,12 @@ def track_plate_observations(
     rejected_proposals: list[RejectedProposal] | None = None,
     source_video: Path | None = None,
     scene_cut_frames: set[tuple[int, int]] | None = None,
+    frame_reader: Callable[[int], np.ndarray | None] | None = None,
 ) -> PlateTrackingResult:
+    """A source or injected pixel reader is required to authorize interpolation.
+
+    Explicit cut pairs can veto a bridge, but an empty set cannot certify one.
+    """
     resolved_config = config or default_config()
     max_association_gap_frames = seconds_to_frames(
         resolved_config.max_association_gap_seconds,
@@ -560,13 +586,11 @@ def track_plate_observations(
         max_association_gap_frames=max_association_gap_frames,
         config=resolved_config,
     )
-    scene_cuts = scene_cut_frames or set()
-    if source_video is not None:
-        scene_cuts = scene_cuts | detect_scene_cuts_for_track_gaps(
-            source_video,
-            tracks,
-            config=resolved_config,
-        )
+    scene_checks = detect_scene_cuts_for_track_gaps(
+        source_video, tracks, config=resolved_config, frame_reader=frame_reader
+    )
+    for pair in scene_cut_frames or ():
+        scene_checks[pair] = "cut"
     finalize_plate_tracks(
         tracks,
         max_safe_interpolation_gap_frames=max_safe_interpolation_gap_frames,
@@ -574,7 +598,7 @@ def track_plate_observations(
         width=width,
         height=height,
         config=resolved_config,
-        scene_cut_frames=scene_cuts,
+        scene_checks=scene_checks,
     )
     frame_tracks = build_frame_track_index(tracks, frame_count=frame_count)
     gap_decisions = sorted(
@@ -582,6 +606,12 @@ def track_plate_observations(
         key=lambda item: (item.frame_start, item.frame_end, item.track_id),
     )
     review_intervals = build_review_intervals(tracks)
+    review_intervals.extend(
+        observation_boundary_intervals(
+            tracks, frame_tracks, max_association_gap_frames, resolved_config
+        )
+    )
+    review_intervals.sort(key=lambda item: (not item.blocking, item.frame_start, item.frame_end))
     return PlateTrackingResult(
         tracks=sorted(tracks, key=lambda item: item.track_id),
         rejected_proposals=sorted(
@@ -874,9 +904,8 @@ def finalize_plate_tracks(
     width: int,
     height: int,
     config: PlateTrackingConfig,
-    scene_cut_frames: set[tuple[int, int]] | None = None,
+    scene_checks: dict[tuple[int, int], SceneStatus],
 ) -> None:
-    scene_cuts = scene_cut_frames or set()
     prepared_frames: dict[int, list[PlateTrackFrame]] = {}
     for track in tracks:
         observed_frames = [
@@ -907,7 +936,7 @@ def finalize_plate_tracks(
                 missing_length=missing_length,
                 max_safe_interpolation_gap_frames=max_safe_interpolation_gap_frames,
                 config=config,
-                scene_cut=(left.frame_index, right.frame_index) in scene_cuts,
+                scene_check=scene_checks.get((left.frame_index, right.frame_index), "unavailable"),
             )
             gap_decisions.append(decision)
             if decision.decision == "accepted_interpolation":
@@ -938,6 +967,8 @@ def apply_shared_evidence_engine(
     fps: float,
     config: PlateTrackingConfig,
 ) -> None:
+    # Association/interpolation already used config. Confirmation deliberately uses
+    # the separate selected evidence policy; keep the compatibility argument intact.
     del config
     evidence_config = default_evidence_config()
     engine = privacy_evidence.TemporalEvidenceEngine(evidence_config, fps=fps)
@@ -1069,7 +1100,7 @@ def decide_gap(
     missing_length: int,
     max_safe_interpolation_gap_frames: int,
     config: PlateTrackingConfig,
-    scene_cut: bool,
+    scene_check: SceneStatus,
 ) -> GapDecision:
     reasons: list[str] = []
     center_norm = center_distance_norm(left.bbox_xyxy, right.bbox_xyxy)
@@ -1080,8 +1111,10 @@ def decide_gap(
         reasons.append("anchor_center_motion_too_large")
     if scale_ratio > config.max_interpolation_scale_ratio:
         reasons.append("anchor_scale_change_too_large")
-    if scene_cut:
+    if scene_check == "cut":
         reasons.append("scene_cut_inside_gap")
+    elif scene_check != "checked":
+        reasons.append("scene_evidence_unavailable")
     decision = "accepted_interpolation" if not reasons else "needs_review"
     return GapDecision(
         track_id=track_id,
@@ -1096,7 +1129,7 @@ def decide_gap(
             "anchor_center_distance_norm": round(center_norm, 6),
             "anchor_scale_ratio": round(scale_ratio, 6),
             "max_safe_interpolation_gap_frames": max_safe_interpolation_gap_frames,
-            "scene_cut": scene_cut,
+            "scene_cut": None if scene_check == "unavailable" else scene_check == "cut",
         },
     )
 
@@ -1150,6 +1183,10 @@ def classify_track(
     interpolated_frames: list[PlateTrackFrame],
     config: PlateTrackingConfig,
 ) -> tuple[str, list[str]]:
+    """Legacy classification helper; not called by the active tracking pipeline.
+
+    finalize_plate_tracks delegates status assignment to apply_shared_evidence_engine.
+    """
     observations = track.sorted_observations
     observed_count = len(observations)
     if observed_count < config.min_review_observations:
@@ -1201,6 +1238,55 @@ def build_frame_track_index(
     for frames in frame_tracks.values():
         frames.sort(key=lambda item: (item.track_id, item.provenance, item.bbox_xyxy))
     return frame_tracks
+
+
+def observation_boundary_intervals(
+    tracks: list[PlateTrack],
+    frame_tracks: dict[int, list[PlateTrackFrame]],
+    max_association_gap_frames: int,
+    config: PlateTrackingConfig,
+) -> list[ReviewInterval]:
+    """Review the one-frame discrepancy between anchor distance and missing count.
+
+    Association stops at distance N; at distance N+1 exactly N frames lack
+    observations. Only flag consecutive, unambiguous observed endpoints of
+    accepted tracks compatible under the existing spatial gates. This neither
+    establishes identity nor implies visibility between the endpoints.
+    """
+    if max_association_gap_frames <= 0:
+        return []
+    by_id = {track.track_id: track for track in tracks}
+    intervals = []
+    previous: PlateTrack | None = None
+    for index in range(len(frame_tracks)):
+        observed = [
+            frame for frame in frame_tracks[index] if frame.provenance == PROVENANCE_DETECTOR
+        ]
+        if not observed:
+            continue
+        if len(observed) != 1 or observed[0].status != ACCEPTED_TRACK:
+            previous = None
+            continue
+        current = by_id[observed[0].track_id]
+        if (
+            previous is not None
+            and current.first_frame == index
+            and index - previous.last_frame - 1 == max_association_gap_frames
+            and association_allowed(association_metrics(previous, current.observations[0]), config)
+        ):
+            intervals.append(
+                ReviewInterval(
+                    frame_start=previous.last_frame + 1,
+                    frame_end=index - 1,
+                    track_ids=(previous.track_id, current.track_id),
+                    severity="medium",
+                    blocking=False,
+                    reason_codes=(OBSERVATION_BOUNDARY,),
+                    explanation="Check for missed plates between two separate observed tracks.",
+                )
+            )
+        previous = current if current.observations[-1].frame_index == index else None
+    return intervals
 
 
 def build_review_intervals(tracks: list[PlateTrack]) -> list[ReviewInterval]:
@@ -1274,11 +1360,13 @@ def merge_review_intervals(intervals: list[ReviewInterval]) -> list[ReviewInterv
 
 
 def detect_scene_cuts_for_track_gaps(
-    source_video: Path,
+    source_video: Path | None,
     tracks: list[PlateTrack],
     *,
     config: PlateTrackingConfig,
-) -> set[tuple[int, int]]:
+    frame_reader: Callable[[int], np.ndarray | None] | None = None,
+) -> dict[tuple[int, int], SceneStatus]:
+    """Check each unique interval including the original anchor-to-anchor veto."""
     gap_pairs = sorted(
         {
             (left.frame_index, right.frame_index)
@@ -1290,23 +1378,23 @@ def detect_scene_cuts_for_track_gaps(
         }
     )
     if not gap_pairs:
-        return set()
-    capture = cv.VideoCapture(str(source_video))
-    if not capture.isOpened():
-        return set()
-    scene_cuts: set[tuple[int, int]] = set()
+        return {}
+    capture = cv.VideoCapture(str(source_video)) if source_video is not None else None
     try:
-        for left_frame, right_frame in gap_pairs:
-            left_image = read_frame(capture, left_frame)
-            right_image = read_frame(capture, right_frame)
-            if left_image is None or right_image is None:
-                continue
-            delta = mean_luma_delta(left_image, right_image)
-            if delta > config.scene_cut_luma_delta:
-                scene_cuts.add((left_frame, right_frame))
+        if capture is not None:
+            if not capture.isOpened():
+                return dict.fromkeys(gap_pairs, "unavailable")
+
+            frame_reader = partial(read_frame, capture)
+        if frame_reader is None:
+            return dict.fromkeys(gap_pairs, "unavailable")
+        evidence = SceneEvidence(
+            frame_reader, config.scene_cut_luma_delta, size=(64, 36), compare_anchors=True
+        )
+        return {pair: evidence.check(*pair) for pair in gap_pairs}
     finally:
-        capture.release()
-    return scene_cuts
+        if capture is not None:
+            capture.release()
 
 
 def write_tracks_jsonl(
@@ -1798,20 +1886,6 @@ def ffmpeg_path() -> str:
     if executable is None:
         raise FileNotFoundError("ffmpeg was not found on PATH")
     return executable
-
-
-def read_frame(capture: cv.VideoCapture, frame_index: int) -> np.ndarray | None:
-    capture.set(cv.CAP_PROP_POS_FRAMES, frame_index)
-    ok, frame = capture.read()
-    return frame if ok else None
-
-
-def mean_luma_delta(left: np.ndarray, right: np.ndarray) -> float:
-    small_left = cv.resize(left, (64, 36), interpolation=cv.INTER_AREA)
-    small_right = cv.resize(right, (64, 36), interpolation=cv.INTER_AREA)
-    left_gray = cv.cvtColor(small_left, cv.COLOR_BGR2GRAY)
-    right_gray = cv.cvtColor(small_right, cv.COLOR_BGR2GRAY)
-    return float(np.mean(np.abs(left_gray.astype(np.float32) - right_gray.astype(np.float32))))
 
 
 def ensure_output_dir(output_dir: Path, *, overwrite: bool) -> None:

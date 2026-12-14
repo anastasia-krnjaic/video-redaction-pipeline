@@ -996,6 +996,18 @@ def validate_canonical_latest_validation_artifacts(candidate: dict[str, Any]) ->
         blockers.append(f"{candidate['case_id']}: Latest reviewed media validation has not passed")
     if candidate["region_validation"].get("passed") is not True:
         blockers.append(f"{candidate['case_id']}: Latest reviewed region validation has not passed")
+    correspondence = candidate["region_validation"].get("correspondence") or {}
+    if (
+        correspondence.get("passed") is not True
+        or correspondence.get("schema_version") != privacy_rendering.CORRESPONDENCE_VERSION
+        or correspondence.get("task_clip") is not False
+        or correspondence.get("start_frame") != 0
+        or correspondence.get("fps") != candidate["expected_fps"]
+        or correspondence.get("source_sha256") != candidate["source_sha256"]
+        or correspondence.get("output_sha256") != candidate["latest_video_sha256"]
+        or correspondence.get("checked_frame_count") != candidate["expected_frame_count"]
+    ):
+        blockers.append(f"{candidate['case_id']}: Latest reviewed correspondence evidence mismatch")
     manifest = candidate["manifest"]
     revision_manifest = candidate["revision_manifest"]
     if revision_manifest.get("source_frame_start") != manifest.source_frame_start:

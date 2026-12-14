@@ -125,6 +125,54 @@ def test_short_gap_is_interpolated() -> None:
     assert recovered_box(result, 1) == (11, 10, 31, 30)
 
 
+@pytest.mark.parametrize(
+    ("gap", "status", "strategy"),
+    [
+        (9, "accepted_automatically", "interpolation"),
+        (10, "needs_review", "bidirectional_privacy_bridge"),
+        (180, "needs_review", "bidirectional_privacy_bridge"),
+        (181, "rejected", "excessive_gap"),
+    ],
+)
+def test_continuous_recovery_preserves_duration_limits(
+    gap: int, status: str, strategy: str
+) -> None:
+    right = 10 + gap
+    result = run(
+        {9: source(9, (40, 50, 72, 82)), right: source(right, (42, 50, 74, 82))},
+        frame_start=9,
+        frame_end=right,
+    )
+    assert (decision(result).status, decision(result).strategy) == (status, strategy)
+    assert all((recovered_box(result, frame) is None) == (gap > 180) for frame in range(10, right))
+
+
+@pytest.mark.parametrize(("gap", "failed"), [(3, False), (3, True), (10, True)])
+def test_unsupported_scene_blocks_entire_recovery_interval(gap: int, failed: bool) -> None:
+    right = 10 + gap
+    changed = np.full((100, 120, 3), 220, dtype=np.uint8)
+    frames = {11: np.empty((0, 0, 3), dtype=np.uint8)} if failed else {11: changed, 12: changed}
+    result = run(
+        {9: source(9, (40, 50, 72, 82)), right: source(right, (42, 50, 74, 82))},
+        frame_start=9,
+        frame_end=right,
+        frames=frames,
+    )
+    assert decision(result).status == recovery.DECISION_NEEDS_REVIEW
+    assert decision(result).reasons == [
+        "scene_evidence_unavailable" if failed else "scene_cut_inside_gap"
+    ]
+    assert all(recovered_box(result, frame) is None for frame in range(10, right))
+    assert all(result.regions_by_frame[frame][0].provenance == "detector" for frame in (9, right))
+
+
+@pytest.mark.parametrize("anchor", [0, 45])
+def test_one_sided_observations_never_imply_missing_geometry(anchor: int) -> None:
+    result = run({anchor: source(anchor, (40, 50, 72, 82))}, frame_end=45)
+    assert decision(result).status == recovery.DECISION_NEEDS_REVIEW
+    assert all(recovered_box(result, frame) is None for frame in range(46) if frame != anchor)
+
+
 def test_valid_bidirectional_gap_is_covered_but_review_required() -> None:
     settings = recovery.PrivacyGapRecoverySettings(
         short_interpolation_gap_frames=0,

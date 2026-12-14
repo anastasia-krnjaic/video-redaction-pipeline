@@ -1180,6 +1180,8 @@ def case_pipeline_implementation_identity() -> dict[str, Any]:
         "case_manifest_schema_version": CASE_MANIFEST_SCHEMA_VERSION,
         "render_plan_schema_version": RENDER_PLAN_SCHEMA_VERSION,
         "resumable_manifest_schema_version": RESUMABLE_STAGE_MANIFEST_SCHEMA_VERSION,
+        "scene_evidence": "adjacent_transitions.v1",
+        "video_render": privacy_rendering.CORRESPONDENCE_VERSION,
         "schema_version": "case_pipeline_implementation_identity.v1",
     }
 

@@ -70,7 +70,12 @@ export function FinalResultsPage({
   const controller = useVideoController(manifest, selectedVersion, caseFrame, setCaseFrame);
   const finalizationReady = Boolean(status?.ready);
   const finalizationRequest = recordOrUndefined(status?.finalization_request);
-  const historicalFinal = recordOrUndefined(status?.historical_final);
+  // The backend returns {} when this case has never had a Final.
+  const historicalFinalRecord = recordOrUndefined(status?.historical_final);
+  const historicalFinalId = historicalFinalRecord?.['finalization_id'];
+  const historicalFinal = typeof historicalFinalId === 'string' && historicalFinalId.trim()
+    ? historicalFinalRecord
+    : undefined;
 
   useEffect(() => {
     let cancelled = false;

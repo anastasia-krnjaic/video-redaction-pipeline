@@ -10,7 +10,7 @@ import cv2 as cv
 import numpy as np
 import pytest
 
-from redactor import review_bundle
+from redactor import privacy_rendering, review_bundle
 from redactor.models import MediaInfo, VideoStreamInfo
 
 
@@ -115,6 +115,7 @@ def single_frame_render_validation(
     frame: np.ndarray | None = None,
     settings: review_bundle.rendering.RenderSettings | None = None,
     source_frame: np.ndarray | None = None,
+    legacy_codec: bool = False,
 ) -> dict[str, Any]:
     source = frame if frame is not None else synthetic_large_frame(0)
     authoritative_source = source_frame if source_frame is not None else source
@@ -129,14 +130,23 @@ def single_frame_render_validation(
     candidate_source = (
         review_bundle.decode_video_frames(source_path)[0] if source_frame is None else source
     )
-    original_path = write_synthetic_video(tmp_path / "original.mp4", [candidate_source])
+    original_path = tmp_path / "original.mp4"
     rendered = review_bundle.rendering.render_frame(
         candidate_source,
         0,
         candidate_regions,
         render_settings,
     )
-    rendered_path = write_synthetic_video(tmp_path / "rendered.mp4", [rendered])
+    rendered_path = tmp_path / "rendered.mp4"
+    height, width = rendered.shape[:2]
+    for path, pixels in ((original_path, candidate_source), (rendered_path, rendered)):
+        if legacy_codec:
+            write_synthetic_video(path, [pixels])
+            continue
+        with privacy_rendering.video_pipe(
+            path, width=width, height=height, fps=30, task_clip=True
+        ) as writer:
+            writer.write(pixels.tobytes())
     return review_bundle.validate_rendered_region_application(
         original_clip_path=original_path,
         rendered_clip_path=rendered_path,
@@ -1167,6 +1177,7 @@ def test_rendered_region_application_rejects_unrelated_redaction_inside_expanded
     validation = single_frame_render_validation(
         tmp_path,
         candidate_regions={0: [unrelated_inside_target_margin]},
+        legacy_codec=True,
         expected_regions={0: [target]},
     )
 
@@ -1185,7 +1196,7 @@ def test_rendered_region_application_rejects_unrelated_redaction_inside_expanded
     assert "rendered region count mismatch" in " ".join(validation["errors"])
 
 
-def test_rendered_region_application_accepts_target_with_unrelated_extra_redaction(
+def test_rendered_region_application_rejects_undeclared_extra_redaction(
     tmp_path: Path,
 ) -> None:
     target = review_bundle.rendering.RenderRegion(
@@ -1209,7 +1220,8 @@ def test_rendered_region_application_accepts_target_with_unrelated_extra_redacti
         expected_regions={0: [target]},
     )
 
-    assert validation["passed"] is True
+    assert validation["passed"] is False
+    assert validation["unexpected_rendered_region_frames"] == [0]
     assert validation["successfully_rendered_region_count"] == 1
     assert validation["region_results"][0]["legacy_inside_outside_render_applied"] is True
     assert validation["region_results"][0]["expected_render_matches_clip"] is True

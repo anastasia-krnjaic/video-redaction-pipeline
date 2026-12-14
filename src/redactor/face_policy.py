@@ -8,6 +8,7 @@ from typing import Any
 
 from redactor import face_rendering, media, privacy_gap_recovery, rendering, tracking
 from redactor.detection import DETECTOR_BACKEND_ADAS, rational_to_float
+from redactor.scene_evidence import SceneEvidence
 
 SCHEMA_VERSION = "1.0"
 POLICY_SCHEMA_ID = "face_privacy_policy_v1"
@@ -451,6 +452,7 @@ def compile_policy(
     }
     decisions: list[privacy_gap_recovery.IntervalDecision] = []
     provider = privacy_gap_recovery.VideoFrameProvider(input_video)
+    scene_evidence = SceneEvidence(provider.frame, settings.recovery_settings.scene_cut_mean_delta)
     try:
         for track_id in redacted_track_ids:
             target_boxes = privacy_gap_recovery.select_track_boxes_by_frame(records, (track_id,))
@@ -460,8 +462,17 @@ def compile_policy(
                 )
                 continue
             competing_ids = tuple(value for value in all_track_ids if value != track_id)
+            quality = quality_by_id.get(track_id, {})
             recovery = privacy_gap_recovery.recover_privacy_gaps(
                 frame_provider=provider,
+                scene_evidence=scene_evidence,
+                blocked_frames={
+                    frame: flag["type"]
+                    for flag in quality.get("blocked_intervals", [])
+                    for frame in range(
+                        max(0, flag["frame_start"]), min(frame_count, flag["frame_end"] + 1)
+                    )
+                },
                 target_boxes=target_boxes,
                 target_track_ids=(track_id,),
                 keep_boxes_by_frame=privacy_gap_recovery.boxes_for_track_ids(
@@ -480,7 +491,6 @@ def compile_policy(
             for frame_index, frame_regions in recovery.regions_by_frame.items():
                 regions_by_frame.setdefault(frame_index, []).extend(frame_regions)
             decisions.extend(recovery.interval_decisions)
-            quality = quality_by_id.get(track_id, {})
             quality_status = str(quality.get("quality_status") or AUTO_CONFIRMED)
             if quality_status != AUTO_CONFIRMED:
                 decisions.append(

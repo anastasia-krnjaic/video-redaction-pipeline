@@ -1,0 +1,168 @@
+{
+  "scope": "Private presentation review. Invented inputs only. No publication clearance.",
+  "baseline": {
+    "branch": "codex/video-portfolio-improvements",
+    "head": "97c6a19744eb04f7dc9c3869e05832bbd6770598",
+    "working_files": 277
+  },
+  "sha256": {
+    "study_and_identity": {
+      "artifact-hashes.json": "343cc9b6e02735ad44de052bff7f1a103d497438974dd0eb7d0e0d781854d72b",
+      "results/summary.csv": "28e330d4a1746005bd13fc823cd42fd9eda262537c646b62c0d93b919f5dedb4",
+      "results/effects.csv": "92ce299a00ea552d2c2daf62e8fa37198d2bc47a77f93a0d08c26cb23cf6fdea",
+      "results/primary.csv": "0f23b75c866e8275af7d1707a2566b352fe54d411392962235d23aa61eb7ae30",
+      "results/validation.json": "56b16cb7251e104fb48abc7ffd9de9886fcb560d3e9eee1d8dbd0be972e85fcb",
+      "face-plan-audit.json": "832259d833aa86d3d1cb679ab51fefded9f4584cd682c128b74ae95df99d3d0d",
+      "final-source-hashes.json": "65b398c05458198b2c3438c9750155af4ea1c83d5c6bf34f90754a3fa3fb4cf7",
+      "protocol.json": "3de19c1e00649a637861369a5e479a1d5090a4dc87a82ac51c0bc0589f04e445"
+    },
+    "scientific_tables": {
+      "C200.csv": "d16fc9825d547346e0cc19fff1105be9432f312890729e3ed293d0805cdb9f8d",
+      "Medians.csv": "9e418f94a5aa67be187bb40baeecbe1197d14244f504a9f6791d69f50244bf71",
+      "Paired-effects.csv": "faff40f371bb7bd0cbde884d4fa384055bd86d0daf7d9927eff78d6f37589c15",
+      "Plate-crossings.csv": "a0995c55ad7f580385c06b8a4b46018a43665b4dbb1ed5b922b73f586ac53083"
+    },
+    "engineering": {
+      "Phase-3-review.md": "28359e79201040ebfa04d5c0eb45a9a7b12ff00d0c1480de99bd1645b1b296eb",
+      "Phase-3-measurements.csv": "16f7d745191d490382bbea06ae5059f91f203a6bef858f757a6dc9e952ea9993"
+    },
+    "application": {
+      "scripts/serve_synthetic_browser_fixture.py": "21d5576964d43b21820b0c10ef3cda6ca2091e64af209995dc2ffd8f0ad596cf",
+      "scripts/generate_synthetic_demo.py": "459b736ab6873896a538f37c55dc23a572ea59aec6bf2f5fb2b2a6d72defdba6",
+      "frontend/dist/index.html": "337d84cf0f96fe2ac6a4926157397b994baee5e010951cd20257f2076319b812",
+      "frontend/dist/assets/index-UL49fAUv.js": "021772a13af1b67f3d94de4a87be05e71a26570cca2158e2bef453f9aada5335",
+      "frontend/dist/assets/index-VdxibnXw.css": "7e06f3cb6fef24fa6c36dccb862e5ae55301931700e8dc971f528f0439bcd6e7",
+      "frontend/package-lock.json": "e87cd734da0c8a640277f7026e498507c08ccd2209e1cde9b3c73aedc93b9c62",
+      "docs/api/final_review_workspace_v1.schema.json": "740b1fd021986a026b64f922c8ea1aa34bef0921a376514649b75667eaf9d225"
+    },
+    "tools": {
+      "capture-review.cjs": "f4dbbbdd9a10b7a495da9bf0de2b6ec8863d108faf15385cc853339c67ed7cb7",
+      "compose.py": "2e1e3d46d637c53d392f0433c17d270f52653b9ecf872d1bd56e8ffd2205fe4a",
+      "figures.py": "685724be2642c1d91493fc02c3c5cbf1413dec0862c2477d128ca2d51e57ce8f",
+      "temporal.json": "d761a2b866edd78783607d7532e76e6ad24d6c319c115a4658c1a8e82cf42463"
+    }
+  },
+  "files": {
+    "architecture.png": {
+      "dimensions_px": [
+        1700,
+        1328
+      ],
+      "frames": 1,
+      "bytes": 435887,
+      "sha256": "e7360bbfa5f9479a7c4e602e4859cc1e3c825b129344c39f022d527acade8900"
+    },
+    "effects.png": {
+      "dimensions_px": [
+        1700,
+        1086
+      ],
+      "frames": 1,
+      "bytes": 261442,
+      "sha256": "adc34f8552fb0533710befdd6e5e39b4580de9e156f48102ef0a277e0aa71084"
+    },
+    "review-01.png": {
+      "dimensions_px": [
+        1340,
+        890
+      ],
+      "frames": 1,
+      "bytes": 207409,
+      "sha256": "90d6cdd6e6422ff5a0104fefd76c7aa77d39fd5eff473640bda435dbba2eceb9"
+    },
+    "review-02.png": {
+      "dimensions_px": [
+        1340,
+        890
+      ],
+      "frames": 1,
+      "bytes": 203694,
+      "sha256": "0de05c895b5dd012b4ff249da530f87a0d7b9ce4cdac1b90075dfe1356314da3"
+    },
+    "review-03.png": {
+      "dimensions_px": [
+        1340,
+        890
+      ],
+      "frames": 1,
+      "bytes": 131681,
+      "sha256": "ef8416848ea446c4af9077364bbb6f5a5c380fc870d20ec5facdf876a1fa11d9"
+    },
+    "review-04.png": {
+      "dimensions_px": [
+        1340,
+        743
+      ],
+      "frames": 1,
+      "bytes": 103611,
+      "sha256": "6a02ffb06138e9ad97c814f82ad6c0c7910937f9aa5e7588b4ed67e16b195936"
+    },
+    "temporal.gif": {
+      "dimensions_px": [
+        1232,
+        680
+      ],
+      "frames": 360,
+      "bytes": 1795663,
+      "sha256": "7043af8eaa9e679771bfe4ed2c38d14cd47620bb210e80cad764bbb207ecc53c",
+      "duration_ms": 28060
+    }
+  },
+  "temporal_inputs": "temporal.json",
+  "figure_font_sha256": "98dec241f3ee712a37fad61aafdb83e225ed54c3e5b6e9f0abeb24eba13743ba",
+  "environment": {
+    "platform": "macOS 26.6.2 arm64",
+    "python": "3.12.2",
+    "Pillow": "11.1.0",
+    "numpy": "2.5.5",
+    "opencv-python": "4.14.0.94",
+    "FFmpeg": "9.0.1",
+    "FFprobe": "9.0.1",
+    "Node": "26.0.0",
+    "npm": "11.16.0",
+    "Playwright_JS": "1.49.1",
+    "Chrome": "158.0.8127.109"
+  },
+  "workflow": {
+    "synthetic": true,
+    "automated": true,
+    "human_audit": false,
+    "source_dimensions_px": [
+      640,
+      360
+    ],
+    "fps": 20,
+    "source_frames": 160,
+    "correction_frames_inclusive": [
+      120,
+      159
+    ],
+    "source_bbox_xyxy": [
+      526,
+      110,
+      582,
+      166
+    ],
+    "captured_source_frame": 120,
+    "sha256": {
+      "source": "33c14f83ac6bb96d21aacbd9732e8f3d15b78b9fcf0a2667763688d7c921a107",
+      "automatic": "083c661e21be775c3603b73dd2d1aabdc2047fc407417a5f8a0555fd79825b10",
+      "preview": "9f67887407846f4cac23d6c67764847a5eee91142935a92f580943328ac8aabd",
+      "latest": "556741ea68755556f13dac36deeafc4e03dec3219b5c8a728fdce139d1f14c17",
+      "final": "556741ea68755556f13dac36deeafc4e03dec3219b5c8a728fdce139d1f14c17"
+    },
+    "playback_rate": 1,
+    "wall_ms": {
+      "automatic": 8007.1,
+      "preview": 2006.3,
+      "latest_reviewed": 8004.5,
+      "final_reviewed": 8005.4
+    },
+    "media_seconds": {
+      "automatic": 8,
+      "preview": 2,
+      "latest_reviewed": 8,
+      "final_reviewed": 8
+    }
+  }
+}

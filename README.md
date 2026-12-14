@@ -1,198 +1,88 @@
 # Video Redaction Pipeline
 
-A local video privacy-redaction pipeline for **faces and license plates**, combining pretrained detection, temporal tracking, bounded gap recovery, source-frame-accurate rendering, evaluation, and a **React human-review workspace**.
+A detector can find a face in almost every frame and still leave it visible for half a second. I built a local video redaction system to handle what happens between detections. It can fill short gaps, flag uncertain intervals for a reviewer and preserve the exact video revision the reviewer approved.
 
-Built by **Anastasia Krnjaic** as an applied computer-vision engineering project around pretrained OpenVINO ADAS and Open Image Models YOLOv9 detectors.
+![Three synchronized views of an invented face and plate. Temporal processing masks frames 40–42 but leaves frames 100–117 uncovered in both examples.](docs/assets/temporal.gif)
 
-![Synthetic face and plate-like targets with privacy redaction](docs/assets/video_redaction_demo.gif)
+**Watch frames 40–42, then 100–117.** The left panel shows the synthetic source. The middle uses primary observations alone. The right adds all automatically eligible temporal regions. The short gap disappears on the right. The longer gap leaves both targets exposed for **18 frames (0.60 seconds)**. Observations resume at frame 118.
 
-This eight-second comparison uses fully programmatically generated video and injected synthetic observations with the real face and plate trackers, bounded tracker interpolation, and shared privacy renderer. It illustrates short-gap continuity; pretrained detector inference and the separate face privacy-gap-recovery stage are not run. No real person, plate text, third-party branding, or copied footage is shown. Detector performance is evaluated separately on the frozen benchmarks below; the [demo guide](docs/DEMO_GUIDE.md) explains how to generate the video and interactive review workspace.
+The amber face boxes are 18 proposals for review, drawn only over the source. Neither output masks that interval. Red marks on the timeline include six observed face frames with partial coverage. This preselected example uses scenario C, seed 200. Both clips play at 20 frames per second with extra holds, including 0.70 seconds on each short-gap frame. The sources run at 30 fps.
 
-Existing research footage, screenshots, model weights, review sessions, and delivery packages are intentionally excluded from Git. In particular, a finalized delivery package can contain Original media and should not be treated as a safe public download.
+## What I implemented
 
-## What I Built
+I integrated two third-party pretrained models, an OpenVINO ADAS face detector and a tiled OIM YOLOv9 license plate detector. I wrote the adapters and the processing and review pipeline around them. I did not train the models.
 
-I built the practical processing and review pipeline around pretrained detectors. I did **not** train the OpenVINO ADAS or Open Image Models YOLOv9 models.
+My implementation associates observations across frames, checks scene continuity and decides which regions can be masked automatically. It records why other regions need review. I also built the shared video renderer, checks that tie output frames to their source, and a local React application with a Python backend for corrections and approval.
 
-My implementation work covers:
+## Controlled study
 
-- evaluating and selecting models for the recorded face and plate benchmarks;
-- integrating detector preprocessing, inference, tiling, and source-bound outputs;
-- linking observations into tracks and keeping weak, strong, and interpolated evidence distinct;
-- recovering defensible short privacy gaps while surfacing uncertain intervals;
-- mapping source frames through processing, review clips, corrections, and rendered output;
-- implementing shared privacy rendering and decoded-output validation;
-- building ground-truth annotation, evaluation, and evidence-validation tooling;
-- developing the Python review backend and React/TypeScript frontend;
-- supporting entity policies, human-confirmed merges, manual corrections, and reviewed revisions;
-- preserving provenance through finalization and testing the workflow with synthetic fixtures and browser automation.
+I injected observations into invented clips to isolate temporal processing from neural network inference. Five scenarios with ten paired seeds per category gave **100 primary inputs**. Four face variants (F0–F3) and three plate variants (P0–P2) produced **350 comparative evaluations**.
 
-The project demonstrates applied computer-vision and software engineering: connecting imperfect model outputs to a reviewable result whose decisions can be inspected.
+For each visible target in each frame, I measured the fraction of its pixels inside the expanded masks. The chart shows the median change in mean coverage after subtracting the primary result within each seed. This measures geometry. It cannot establish detector recall, anonymity or human approval.
 
-## Pipeline
+![Paired changes in percentage points for faces and plates respectively. Clean 0 and 0, short gaps +6.667 and +6.667, mixed gaps +1.667 and +1.667, crossing +0.482 and −0.385, false and weak +6.667 and 0.](docs/assets/effects.png)
 
-```mermaid
-flowchart LR
-    A[Source video and frame identity] --> B[Face and plate detection]
-    B --> C[Category tracking and temporal evidence]
-    C --> D[Bounded gap recovery]
-    D --> E[Shared privacy regions]
-    E --> F[Automatic preview]
-    F --> G[React review workspace]
-    G --> H[Policies, merges and manual corrections]
-    H --> I[Latest reviewed]
-    I --> J[Full-video approval]
-    J --> K[Immutable Final]
-```
+- **Short gaps.** Interpolation fully covered all twelve omitted target-frames per clip in scenario B. Median coverage rose from 93.23% to 99.90% for faces and from 93.33% to 100% for plates.
+- **Mixed gaps.** Only three of 21 missing frames gained automatic coverage. Downstream face recovery proposed boxes for the other 18. Those boxes added no automatic coverage.
+- **Crossings.** The plate filter sometimes discarded genuine nearby observations as duplicates. Even after interpolation, coverage fell below the primary baseline in seven of ten seeds.
+- **False and weak observations.** Weak observations helped an established face track. Both pipelines also accepted a persistent false target for 24 frames. Temporal consistency alone can preserve unnecessary masking.
 
-Python owns inference, temporal logic, privacy regions, sessions, rendering, validation, and finalization. React owns presentation, navigation, playback controls, and draft interaction state through the versioned backend API. Faces and plates have separate detector/tracker policies and share downstream rendering and review contracts.
+## System architecture
 
-**Temporal evidence with explicit limits.** The active face detector is OpenVINO `face-detection-adas-0001`: proposals are retained at `0.20`, while primary evidence starts at `0.30`. Plates use OIM YOLOv9-S-608 at `0.30` with uniform small-object tiles. Weak observations and interpolation cannot manufacture the real detector observations required for confirmation.
+![Source identity feeds separate face and plate paths. Scene checks and eligibility guide rendering and review. Python validates Latest reviewed and binds Final to the approved revision.](docs/assets/architecture.png)
 
-**Conservative gap handling.** Face recovery uses deterministic source-bound bridging; plate tracking uses accumulated evidence and bounded interpolation. Scene cuts, competing targets, implausible motion, and unsafe gaps remain auditable. Unsupported one-sided prediction is not silently promoted into automatic protection.
+Each case keeps its source identity and frame mapping. Faces have a separate recovery step after tracking. Plates use a temporal evidence engine to evaluate observations across a track. Both paths check the frame transitions between anchors before interpolating. A detected cut or missing evidence blocks automatic interpolation.
 
-**Source-frame accuracy.** Regions, correction endpoints, and review intervals use explicit frame identities. Rendering validates media and checks that expected privacy regions change the intended decoded frames. Partial processing is distinguished from complete-source processing.
+A working preview can include suggestions that still require review. The study counts only eligible masks as automatic. React displays the media and collects edits. Python validates each change, rebuilds the effective set of regions and decides whether the current revision can become Final.
 
-**Human review as part of the pipeline.** Reviewers inspect Guidance and Entities, choose policies, confirm merges, and add single-frame, fixed-interval, or interpolated corrections. Saved changes accumulate until an explicit **Build reviewed video** produces current Latest reviewed media. Finalization requires full-video approval of that exact revision. Human approval is preserved as human evidence.
+## Human-in-the-loop review
 
-**Traceable output.** Automatic observations remain separate from reviewed decisions. Append-only events, hashes, manifests, and immutable revisions link source input, effective regions, approval, and Final media. See the [system overview](docs/SYSTEM_OVERVIEW.md) for the implementation boundaries.
+These screenshots follow a separate eight-second synthetic case through the real application. Browser automation exercised the review controls for testing. No person audited the clip for privacy.
 
-## Why Video Redaction Is Hard
+**Automatic.** The blue box marks the checkerboard to correct.
 
-A detector can miss an object for several frames because of motion blur, low light, occlusion, or scale changes. Independent frame predictions can make privacy masks flicker. Broadly filling every gap can hide unrelated content or bridge between different objects. A correct rectangle applied to the wrong source frame is also a privacy failure.
+![Automatic video with a box drawn around the right-hand checkerboard.](docs/assets/review-01.png)
 
-The central principle is **a detector proposal is evidence, not a final privacy decision**. Tracking and bounded recovery improve continuity, while human review handles unsupported intervals and corrections. The evidence records preserve which layer supplied each region instead of treating all redacted pixels as successful detections.
+Draw a correction, preview and save it, then build and inspect the complete reviewed revision. Final is available only after the current revision passes the backend checks and receives its full-video acknowledgement.
 
-## Results
+**Final.** The same frame now shows the pixelated checkerboard.
 
-These are **raw detector recall** results on small, frozen, source-bound benchmarks. Tracking, recovered regions, and manual corrections receive no detector credit.
+![Final Results shows Final current and the same corrected checkerboard.](docs/assets/review-04.png)
 
-| Detector / target | Detected target-frames | Recall |
-| --- | ---: | ---: |
-| ADAS face, Day | 299 / 300 | 99.67% |
-| ADAS face, standing Night | 359 / 360 | 99.72% |
-| ADAS face, seated Night | 175 / 192 | 91.15% |
-| **ADAS face, total at primary threshold 0.30** | **833 / 852** | **97.77%** |
-| OIM plate, Day | 236 / 240 | 98.33% |
-| OIM plate, Night | 321 / 360 | 89.17% |
-| **OIM plate, total** | **557 / 600** | **92.8333%** |
+Changing the reviewed media invalidates that approval. See the [full four-step review walkthrough](docs/technical-guide.md#review-walkthrough) for Preview, Save and Latest reviewed.
 
-The [face evidence](data/evaluations/face_detector_adas_v1.0/README.md) includes adjudication, input identities, thresholds, and validation. The [compact plate evidence](data/evaluations/plate_detector_oim_yolov9_s_608_v1/README.md) records the validated detector results and input hashes without distributing the videos. Frozen plate GT contains 600 reviewed spatial records. Complete spatial negative/ignore annotations are unavailable, so formal plate precision is not published.
+## Engineering validation and performance
 
-These measurements support the evaluated clips, not a universal detector ranking. Private source assets are required to rerun their original inference. Current face reviewed-final numerical scoring is unsupported by its frozen contract; the product Day Final differs from the plate benchmark source. An older Night reviewed-final geometric result is labeled historical and is not assigned to current Final media. [Evaluation](docs/EVALUATION.md) explains these distinctions. No full-video zero-leak claim is made.
+On the **complete development tree**, 851 of 854 Python tests passed and three were skipped. Separate runs passed 16 research tests and 142 relevant existing tests. All 80 frontend unit tests and six synthetic browser scenarios across Chrome and Firefox passed. Both two-revision lifecycle tests verified identical approved and Final bytes and rejection of stale approval.
 
-## Quick Start
+This distribution includes a [focused test subset](docs/technical-guide.md#run-the-included-tests). A separate clean integration check installed the project, built the locked frontend and generated the synthetic workspace. Chrome played both eight-second videos, Original and Automatic, to completion through the local review server.
 
-### A. Asset-free developer smoke
+All 35 selected study renders passed correspondence replay. Replay renders a reference from the identified source and ordered mask plan, then compares every decoded pixel locally. This check depends on the fixed encoding profile. It cannot certify arbitrary transcodes or detect missing targets in the plan.
 
-Use Python 3.12, FFmpeg/FFprobe, Node.js, and npm. The tested environment and exact model prerequisites are in [Model setup](docs/MODEL_SETUP.md). From a fresh clone:
+On an Apple M3, a 30-second 1080p synthetic clip at 30 fps took **15.52 seconds** for tracking, policy and recovery, plan assembly, preview rendering and replay. Python worker peak RSS was **408.4 MiB**. Encoding used single-threaded libx264, veryfast, CRF 23, yuv420p. This single measurement excludes startup, source generation, inference, audio, UI, human review and production of Latest and Final.
+
+## Quick start
+
+Use a writable copy with Python 3.12, Node.js, npm, FFmpeg with libx264, FFprobe and an H.264-capable browser. Run from the project root. The synthetic demo needs no model weights or external footage.
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e ".[dev]"
-export PYTHONDONTWRITEBYTECODE=1
-redactor doctor
-python -m pytest -q -p no:cacheprovider \
-  tests/test_plate_tracking.py::test_synthetic_video_smoke_without_model
+demo=$(mktemp -d)
+python3.12 -m venv "$demo/venv"
+. "$demo/venv/bin/activate"
+python -m pip install -c requirements-tested.txt -e ".[dev]"
+ffprobe -version
+ffmpeg -v error -nostdin -f lavfi -i color=size=16x16:rate=1 \
+  -frames:v 1 -c:v libx264 -pix_fmt yuv420p -f null -
 npm --prefix frontend ci
-npm --prefix frontend test
 npm --prefix frontend run build
+python scripts/generate_synthetic_demo.py --output "$demo/run"
+redactor serve-final-review-workspace "$demo/run/case/review_workspace" --open
 ```
 
-No private video, model weight, or OpenVINO installation is needed for this smoke. To generate the public-safe workflow demonstration after building the frontend:
+The [tested constraints](requirements-tested.txt) pin the Python packages used for this demo and the included tests. The study code can generate new synthetic inputs. Exact regeneration of the accepted movie and research figure requires [retained inputs](docs/media.md#study-assets) outside this distribution.
 
-```bash
-python scripts/generate_synthetic_demo.py \
-  --output artifacts/synthetic_demo --gif artifacts/synthetic_demo.gif
-redactor serve-final-review-workspace \
-  artifacts/synthetic_demo/case/review_workspace --open
-```
+## Limitations and further documentation
 
-The [demo guide](docs/DEMO_GUIDE.md) explains the synthetic observations, temporal gaps, review interaction, and generated files. It also documents intentional README-animation regeneration with `--gif docs/assets/video_redaction_demo.gif --overwrite-gif`. The server binds locally; use one writable server per workspace.
+The application is local only. Synthetic targets cannot represent the full range of real scenes. Tracking can miss targets, confuse neighbors or preserve false observations. Scene checks are heuristic. A reviewer must inspect the full video, including unresolved gaps.
 
-### B. Local real-video inference
-
-Supply your own permitted `input.mp4`. Install the inference runtime, obtain the two active pretrained models separately, and verify **all three file hashes** using [Model setup](docs/MODEL_SETUP.md). Weights are not downloaded by the project install.
-
-```bash
-python -m pip install -e ".[dev,inference]"
-redactor redact-video input.mp4 \
-  --categories face,license_plate \
-  --adas-xml models/face-detection-adas-0001/face-detection-adas-0001.xml \
-  --adas-bin models/face-detection-adas-0001/face-detection-adas-0001.bin \
-  --plate-model models/open-image-models/yolo-v9-s-608-license-plates-end2end.onnx \
-  --output-dir artifacts/my_case
-redactor serve-final-review-workspace artifacts/my_case/review_workspace --open
-```
-
-Use a new output directory. Inspect Automatic, save corrections, build Latest reviewed, and watch the complete current result before approving Final. Detailed review instructions are in [Final Review Workspace](docs/FINAL_REVIEW_WORKSPACE.md).
-
-## Testing
-
-The default public suite uses tracked synthetic fixtures and temporary outputs. It needs the Python development dependencies and FFmpeg/FFprobe, not models, private footage, or ignored release packages:
-
-```bash
-PYTHONDONTWRITEBYTECODE=1 python -m pytest -rs -p no:cacheprovider
-python -m ruff check .
-python -m ruff format --check .
-npm --prefix frontend run typecheck
-npm --prefix frontend run lint
-npm --prefix frontend test
-npm --prefix frontend run build
-git diff --check
-```
-
-Backend workspace tests use small test-only frontend assets and never run an implicit npm install. The synthetic demo's media/API integration test runs after an explicit frontend build; without that build it reports a prerequisite skip, while its temporal unit tests still run.
-
-Private release-lineage integration is explicitly optional and separate:
-
-```bash
-REDACTOR_RUN_LOCAL_ASSET_TESTS=1 PYTHONDONTWRITEBYTECODE=1 \
-  python -m pytest -rs -p no:cacheprovider -m local_assets
-```
-
-The real Firefox smoke uses generated synthetic workspaces. Build the frontend first; provision Firefox with `python -m playwright install firefox` if it is not already installed, then run:
-
-```bash
-REDACTOR_RUN_FIREFOX_E2E=1 PYTHONDONTWRITEBYTECODE=1 \
-  python -m pytest -rs -p no:cacheprovider tests/test_final_review_workspace_firefox.py
-```
-
-Browser tests are opt-in. Missing optional assets are not evidence that an integration test passed. Validation counts and environment details belong in [release evidence](docs/RELEASE_EVIDENCE.md).
-
-## Project Structure
-
-- `src/redactor/` — Python processing, evaluation, review, and finalization.
-- `frontend/` — React/TypeScript application and frontend tests.
-- `tests/fixtures/` — portable synthetic/sanitized test inputs.
-- `data/ground_truth/` and `data/evaluations/` — versioned truth and compact evidence.
-- `scripts/` — synthetic demo and engineering utilities.
-- `docs/` — current architecture, setup, evaluation, and reviewer documentation.
-- `docs/assets/` — generated synthetic visuals used by the README.
-- `models/`, `data/raw/`, and `artifacts/` — ignored local inputs and generated output.
-
-`docs/archive/`, `experiments/archive/`, `tests/archive/`, and `docs/system_overview_versions/` preserve historical research. They are not alternative supported detector setups.
-
-## Limitations
-
-Automated scope is faces and license plates. Other sensitive regions can be drawn manually; OCR and general identity recognition are not implemented. Low-light and difficult poses still cause misses. Entity-level rejection can remove valid protection if a mixed entity is misclassified. Guidance cannot expose every silent miss, so full-video review remains necessary. Processing and encoding can be expensive.
-
-This is a local review application. Multi-user hosting and enterprise deployment are outside this portfolio scope. Model files and research media remain separate local inputs. A delivery package may include unredacted Original media, so neither finalization nor a redacted preview establishes permission to publish that package.
-
-## Documentation
-
-- **README** — start here.
-- [System overview](docs/SYSTEM_OVERVIEW.md) — current architecture.
-- [Evaluation](docs/EVALUATION.md) — ground truth, metrics, and claim boundaries.
-- [Model setup](docs/MODEL_SETUP.md) — local inference dependencies and hashes.
-- [Final Review Workspace](docs/FINAL_REVIEW_WORKSPACE.md) — reviewer workflow.
-- [Demo guide](docs/DEMO_GUIDE.md) — safe generated demonstration.
-- [Performance and production hardening](docs/PERFORMANCE_AND_PRODUCTION_HARDENING.md) — deeper engineering details.
-- [Documentation inventory](docs/DOCUMENTATION_INVENTORY.md) — navigation and historical material.
-
-## Licensing
-
-This repository is published as a portfolio project. No open-source license is granted for the project source code. Third-party software and model components remain subject to their respective licenses.
-
-See [third-party notices](THIRD_PARTY_NOTICES.md) for dependency attribution, pretrained models, and excluded media. The repository intentionally has no project-wide `LICENSE` file.
+The [technical guide](docs/technical-guide.md) maps the implementation and synthetic workflow. See the [study results](docs/study.md) for paired effects and review burden, and the [performance qualification](docs/performance.md) for measurement boundaries. See [third-party notices](THIRD_PARTY_NOTICES.md) for dependencies and model references.

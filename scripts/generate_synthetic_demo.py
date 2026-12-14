@@ -19,6 +19,7 @@ import numpy as np
 
 from redactor import case_pipeline, media, plate_tracking, tracking
 from redactor.privacy_records import APPROVAL_ACCEPTED, PrivacyRegionRecord
+from redactor.scene_evidence import SceneEvidence
 
 WIDTH, HEIGHT, FPS, FRAME_COUNT = 640, 360, 20, 160
 GIF_WIDTH, GIF_HEIGHT, GIF_FPS = 840, 416, 10
@@ -152,6 +153,7 @@ def temporal_fixture(category: str) -> tuple[list[PrivacyRegionRecord], dict[str
             strong_threshold=0.30,
             max_gap_frames=3,
             max_tail_prediction_frames=0,
+            scene_evidence=SceneEvidence(source_frame, tracking.DEFAULT_SCENE_CUT_MEAN_DELTA),
             fps=FPS,
             width=WIDTH,
             height=HEIGHT,
@@ -199,6 +201,7 @@ def temporal_fixture(category: str) -> tuple[list[PrivacyRegionRecord], dict[str
             width=WIDTH,
             height=HEIGHT,
             config=plate_tracking.default_config(),
+            frame_reader=source_frame,
         )
         for frame, boxes in result.frame_tracks.items():
             for box in boxes:

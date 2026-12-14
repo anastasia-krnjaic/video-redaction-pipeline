@@ -17,5 +17,5 @@
     "noEmit": true,
     "jsx": "react-jsx"
   },
-  "include": ["src", "tests", "vite.config.ts", "eslint.config.js", "playwright.config.ts"]
+  "include": ["src", "tests", "vite.config.ts", "eslint.config.js", "playwright.config.ts", "playwright.synthetic.config.ts"]
 }

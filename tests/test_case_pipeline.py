@@ -431,6 +431,58 @@ def test_case_pipeline_reuses_completed_resumable_stage(
     assert second["manifest"] == first["manifest"]
 
 
+def test_legacy_face_render_does_not_authorize_case_final(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A category render result is evidence, not current reviewed-case approval."""
+    context = fake_context(tmp_path)
+    observations = tmp_path / "invented_observations.jsonl"
+    observations.write_text("", encoding="utf-8")
+
+    def completed_category_flow(*args: object, **kwargs: object) -> dict[str, str]:
+        # Invent only the adapter's local artifact contract; never load inference
+        # outputs, weights, historical packages, or an approved review session.
+        for relative in (
+            "tracking/tracks.jsonl",
+            "tracking/track_quality.json",
+            "privacy_regions/privacy_regions.jsonl",
+            "privacy_regions/interval_decisions.json",
+            "review/review_tasks.json",
+            "automatic_preview/redacted_preview.mp4",
+            "automatic_preview/render_manifest.json",
+            "automatic_preview/validation.json",
+            "source_manifest.json",
+            "privacy_policy.json",
+            "track_census.json",
+            "audit_manifest.json",
+        ):
+            path = context.output_dir / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("" if path.suffix == ".jsonl" else "{}", encoding="utf-8")
+        case_pipeline.write_json(
+            context.output_dir / "final/final_status.json", {"status": "final_rendered"}
+        )
+        return {"final_export_status": "final_rendered"}
+
+    monkeypatch.setattr(
+        case_pipeline.face_policy, "run_full_video_policy_flow", completed_category_flow
+    )
+    result = case_pipeline.FaceCategoryAdapter().run(
+        context, case_pipeline.CasePipelineOptions(face_detections_path=observations)
+    )
+
+    final_stage = next(
+        stage for stage in result.stages if stage.stage == case_pipeline.STAGE_FINALIZATION
+    )
+    assert result.summary["legacy_face_final_status"] == "final_rendered"
+    assert final_stage.status == case_pipeline.STATUS_NOT_RUN
+    assert final_stage.reason == "case_level_finalization_deferred"
+    assert final_stage.summary["legacy_face_final_status"] == "final_rendered"
+    final_artifacts = [item for item in result.artifacts if item.path.startswith("final/")]
+    assert [item.role for item in final_artifacts] == ["legacy_face_final_status"]
+    assert not (context.output_dir / "final/current.json").exists()
+
+
 def test_resumable_stage_rejects_partial_or_hash_mismatched_manifest(tmp_path: Path) -> None:
     context = fake_context(tmp_path)
     case_manifest_path = context.output_dir / "case_manifest.json"

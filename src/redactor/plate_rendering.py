@@ -780,6 +780,12 @@ def build_plate_review_tasks(
             if not has_region
             else "This plate-like track is plausible but not strong enough for automatic approval."
         )
+        if reason_codes == (plate_tracking.OBSERVATION_BOUNDARY,):
+            title = "Check the interval between plate observations"
+            explanation = (
+                "Two tracks end and start near the association time limit. Check whether "
+                "a plate is visible in between. No identity link or mask was inferred."
+            )
         tasks.append(
             PlateReviewTask(
                 review_task_id=f"plate_review_{index:04d}",

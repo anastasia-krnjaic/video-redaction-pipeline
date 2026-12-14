@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from tempfile import TemporaryDirectory
+from typing import Any, BinaryIO
 
 import cv2 as cv
 import numpy as np
@@ -12,6 +17,7 @@ from redactor import media, rendering
 from redactor.detection import rational_to_float
 from redactor.privacy_records import PrivacyRegionRecord
 
+CORRESPONDENCE_VERSION = "source_render_replay.v1"
 SCHEMA_VERSION = "privacy_rendering_core.v1"
 AUDIO_POLICY_VIDEO_DURATION_AUTHORITATIVE = "video_duration_authoritative"
 FULL_SPAN_TIMESTAMP_TOLERANCE_SECONDS = 0.05
@@ -106,6 +112,10 @@ def validate_full_span_output(
     output_summary = sequential_video_summary(output_video)
     output_info = media.probe_media(output_video)
     output_fps = rational_to_float(output_info.video_stream.nominal_frame_rate) or 0.0
+    browser_compatible = (
+        output_info.video_stream.codec == "h264"
+        and output_info.video_stream.pixel_format == "yuv420p"
+    )
     source_count_ok = source_summary["decoded_frame_count"] == expected_frame_count
     output_count_ok = output_summary["decoded_frame_count"] == expected_frame_count
     dimensions_ok = (
@@ -129,6 +139,7 @@ def validate_full_span_output(
     )
     passed = all(
         [
+            browser_compatible,
             source_count_ok,
             output_count_ok,
             dimensions_ok,
@@ -141,6 +152,7 @@ def validate_full_span_output(
     )
     return {
         "audio_ok": audio_ok,
+        "browser_compatible": browser_compatible,
         "dimensions_ok": dimensions_ok,
         "expected_frame_count": expected_frame_count,
         "expected_fps": round(expected_fps, 6),
@@ -180,59 +192,50 @@ def render_privacy_video(
     if output_video.exists() and not overwrite:
         raise FileExistsError(f"{output_video} already exists; pass --overwrite to replace it")
     output_video.parent.mkdir(parents=True, exist_ok=True)
-    video_only_path = output_video.with_name(f".{output_video.stem}.video_only.mp4")
-    h264_path = output_video.with_name(f".{output_video.stem}.h264.mp4")
-    for path in (video_only_path, h264_path):
-        if path.exists():
-            path.unlink()
-
     capture = cv.VideoCapture(str(source_video))
-    if not capture.isOpened():
-        raise ValueError(f"could not open video: {source_video}")
-    writer = cv.VideoWriter(
-        str(video_only_path),
-        cv.VideoWriter_fourcc(*"mp4v"),
-        fps,
-        (width, height),
-    )
-    if not writer.isOpened():
-        capture.release()
-        raise ValueError(f"could not create video: {video_only_path}")
-
     rendered_frames = 0
     rendered_regions = 0
     try:
-        while True:
-            ok, frame = capture.read()
-            if not ok:
-                break
-            redacted = rendering.render_frame(frame, rendered_frames, regions, settings)
-            if partial_processing_label:
-                draw_partial_processing_label(redacted)
-            rendered_regions += rendering.count_renderable_regions(
-                regions.get(rendered_frames, []),
-                frame_width=width,
-                frame_height=height,
-                settings=settings,
-            )
-            writer.write(redacted)
-            rendered_frames += 1
+        if not capture.isOpened():
+            raise ValueError(f"could not open video: {source_video}")
+        with TemporaryDirectory(dir=output_video.parent) as work:
+            h264_path = Path(work) / "output.mp4"
+            with video_pipe(
+                h264_path,
+                width=width,
+                height=height,
+                fps=fps,
+                task_clip=False,
+                audio_source=source_video if source_has_audio else None,
+                video_codec=video_codec,
+                pixel_format=pixel_format,
+                movflags=movflags,
+            ) as writer:
+                while True:
+                    ok, frame = capture.read()
+                    if not ok:
+                        break
+                    if frame.shape != (height, width, 3):
+                        raise ValueError("render dimensions do not match source")
+                    redacted = rendering.render_frame(frame, rendered_frames, regions, settings)
+                    if partial_processing_label:
+                        draw_partial_processing_label(redacted)
+                    rendered_regions += rendering.count_renderable_regions(
+                        regions.get(rendered_frames, []),
+                        frame_width=width,
+                        frame_height=height,
+                        settings=settings,
+                    )
+                    writer.write(redacted.tobytes())
+                    rendered_frames += 1
+            h264_path.replace(output_video)
     finally:
         capture.release()
-        writer.release()
-
-    audio_handling = encode_browser_mp4(
-        source_video,
-        video_only_path,
-        h264_path,
-        source_has_audio=source_has_audio,
-        video_codec=video_codec,
-        pixel_format=pixel_format,
-        movflags=movflags,
+    audio_handling = (
+        "source_audio_muxed_from_input_video_duration_authoritative"
+        if source_has_audio
+        else "source_had_no_audio"
     )
-    h264_path.replace(output_video)
-    if video_only_path.exists():
-        video_only_path.unlink()
     if log_path is not None:
         append_jsonl(
             log_path,
@@ -256,52 +259,197 @@ def _timestamps_close(left: float | None, right: float | None) -> bool:
     return abs(left - right) <= FULL_SPAN_TIMESTAMP_TOLERANCE_SECONDS
 
 
-def encode_browser_mp4(
-    source_video: Path,
-    video_only_path: Path,
-    output_path: Path,
+@contextmanager
+def video_pipe(
+    path: Path,
     *,
-    source_has_audio: bool,
-    video_codec: str,
-    pixel_format: str,
-    movflags: str,
-) -> str:
+    width: int,
+    height: int,
+    fps: float,
+    task_clip: bool,
+    audio_source: Path | None = None,
+    start_frame: int = 0,
+    frame_count: int | None = None,
+    video_codec: str = "libx264",
+    pixel_format: str = "yuv420p",
+    movflags: str = "+faststart",
+) -> Iterator[BinaryIO]:
+    """One BGR -> H.264 encode. Use the same deterministic video profile for replay."""
     command = [
         media.executable_path("ffmpeg"),
         "-hide_banner",
         "-loglevel",
         "error",
         "-y",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "bgr24",
+        "-s",
+        f"{width}x{height}",
+        "-framerate",
+        str(fps),
         "-i",
-        str(video_only_path),
+        "pipe:0",
     ]
-    if source_has_audio:
-        command.extend(["-i", str(source_video)])
-    command.extend(
-        [
-            "-map",
-            "0:v:0",
-            "-c:v",
-            video_codec,
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
-            "-pix_fmt",
-            pixel_format,
-            "-movflags",
-            movflags,
-        ]
+    if audio_source is not None:
+        if task_clip and frame_count is not None:
+            command += ["-ss", f"{start_frame / fps:.6f}", "-t", f"{frame_count / fps:.6f}"]
+        command += ["-i", str(audio_source)]
+    command += ["-map", "0:v:0"]
+    if audio_source is not None:
+        command += ["-map", "1:a:0?", "-c:a", "aac", "-b:a", "128k"]
+    command += [
+        "-c:v",
+        video_codec,
+        "-preset",
+        "veryfast",
+        "-threads:v",
+        "1",
+        "-crf",
+        "20" if task_clip else "23",
+        "-pix_fmt",
+        pixel_format,
+        "-movflags",
+        movflags,
+        str(path),
+    ]
+    with subprocess.Popen(command, stdin=subprocess.PIPE) as process:
+        assert process.stdin is not None
+        with process.stdin:
+            yield process.stdin
+        if process.wait():
+            raise subprocess.CalledProcessError(process.returncode, command)
+
+
+def plan_sha256(
+    regions: dict[int, list[rendering.RenderRegion]], settings: rendering.RenderSettings | None
+) -> str:
+    """Bind frame keys and ordered effective geometry including renderer tie breaks."""
+    digest = hashlib.sha256(
+        json.dumps(asdict(settings) if settings else None, sort_keys=True).encode()
     )
-    if source_has_audio:
-        command.extend(["-map", "1:a:0?", "-c:a", "aac", "-b:a", "128k"])
-    command.append(str(output_path))
-    subprocess.run(command, capture_output=True, text=True, check=True)
-    return (
-        "source_audio_muxed_from_input_video_duration_authoritative"
-        if source_has_audio
-        else "source_had_no_audio"
-    )
+    for index in sorted(regions):
+        for region in regions[index]:
+            if region.is_renderable:
+                digest.update(
+                    json.dumps([index, region.bbox_xyxy, rendering.render_order(region)]).encode()
+                )
+    return digest.hexdigest()
+
+
+@contextmanager
+def reference_video(
+    source_video: Path,
+    regions: dict[int, list[rendering.RenderRegion]],
+    *,
+    settings: rendering.RenderSettings | None,
+    expected_frame_count: int,
+    fps: float,
+    start_frame: int,
+    task_clip: bool,
+) -> Iterator[Path]:
+    """Reconstruct the selected span from the source, never from the candidate."""
+    with TemporaryDirectory(prefix="redactor-reference-") as directory:
+        reference = Path(directory) / "expected.mp4"
+        source = cv.VideoCapture(str(source_video))
+        try:
+            if not source.isOpened() or (
+                start_frame
+                and (
+                    not source.set(cv.CAP_PROP_POS_FRAMES, start_frame)
+                    or source.get(cv.CAP_PROP_POS_FRAMES) != start_frame
+                )
+            ):
+                raise ValueError("source interval unavailable")
+            width = int(source.get(cv.CAP_PROP_FRAME_WIDTH))
+            height = int(source.get(cv.CAP_PROP_FRAME_HEIGHT))
+            with video_pipe(
+                reference, width=width, height=height, fps=fps, task_clip=task_clip
+            ) as stream:
+                for index in range(start_frame, start_frame + expected_frame_count):
+                    ok, raw = source.read()
+                    if not ok or raw.shape != (height, width, 3):
+                        raise ValueError(f"source frame unavailable: {index}")
+                    expected = (
+                        rendering.render_frame(raw, index, regions, settings)
+                        if settings is not None
+                        else raw
+                    )
+                    stream.write(expected.tobytes())
+                if not task_clip and source.read()[0]:
+                    raise ValueError("source exceeds expected span")
+        finally:
+            source.release()
+        yield reference
+
+
+def verify_correspondence(
+    source_video: Path,
+    output_video: Path,
+    regions: dict[int, list[rendering.RenderRegion]],
+    *,
+    settings: rendering.RenderSettings | None,
+    expected_frame_count: int,
+    fps: float,
+    start_frame: int = 0,
+    task_clip: bool = False,
+) -> dict[str, Any]:
+    """Replay trusted frames, then compare every decoded pixel, including unmasked frames.
+
+    This is a local encoder contract, not a perceptual score for independent transcodes.
+    The candidate supplies neither reference pixels, source timing nor encoder policy.
+    """
+    result = {
+        "schema_version": CORRESPONDENCE_VERSION,
+        "source_sha256": media.sha256_file(source_video),
+        "output_sha256": media.sha256_file(output_video),
+        "plan_sha256": plan_sha256(regions, settings),
+        "start_frame": start_frame,
+        "expected_frame_count": expected_frame_count,
+        "fps": fps,
+        "task_clip": task_clip,
+        "checked_frame_count": 0,
+        "passed": False,
+        "comparison": "all_decoded_bgr_pixels",
+    }
+    if expected_frame_count <= 0 or start_frame < 0 or fps <= 0:
+        return result | {"error": "invalid source interval"}
+    with reference_video(
+        source_video,
+        regions,
+        settings=settings,
+        expected_frame_count=expected_frame_count,
+        start_frame=start_frame,
+        fps=fps,
+        task_clip=task_clip,
+    ) as reference:
+        decoded = cv.VideoCapture(str(reference))
+        candidate = cv.VideoCapture(str(output_video))
+        try:
+            mismatches = 0
+            for offset in range(expected_frame_count):
+                expected_ok, expected = decoded.read()
+                actual_ok, actual = candidate.read()
+                if not expected_ok or not actual_ok or actual.shape != expected.shape:
+                    return result | {"error": "missing or inconsistent decoded frame"}
+                result["checked_frame_count"] = offset + 1
+                if not np.array_equal(expected, actual):
+                    result.setdefault("first_mismatch_source_frame", start_frame + offset)
+                    mismatches += 1
+            if candidate.read()[0] or decoded.read()[0]:
+                return result | {"error": "unexpected extra frame"}
+        finally:
+            decoded.release()
+            candidate.release()
+    if mismatches:
+        return result | {"error": "source-bound render mismatch", "mismatch_count": mismatches}
+    if (
+        media.sha256_file(source_video) != result["source_sha256"]
+        or media.sha256_file(output_video) != result["output_sha256"]
+    ):
+        return result | {"error": "media changed during verification"}
+    return result | {"passed": True}
 
 
 def verify_rendered_regions(

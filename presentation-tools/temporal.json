@@ -1,0 +1,156 @@
+{
+  "bytes": 1795663,
+  "category_order": [
+    "face",
+    "plate"
+  ],
+  "decoded_rgb_sequence_sha256": "bae8518954b6cd7012befc4e0b24110df4d1468c4a5fbc0e4a90c635edab3b60",
+  "duration_ms": 28060,
+  "duration_rules_ms": {
+    "100-117": 130,
+    "40-42": 700,
+    "43 and 118": 250,
+    "first": 450,
+    "last": 350,
+    "normal": 50,
+    "partial": 230
+  },
+  "fonts": {
+    "Avenir Next.ttc": "98dec241f3ee712a37fad61aafdb83e225ed54c3e5b6e9f0abeb24eba13743ba",
+    "Menlo.ttc": "dc256e0b39c2a6fec947129d421fef41b8b429f58f9b6e5d1b148c87f775c1f6"
+  },
+  "inputs": {
+    "C200.json": "176b561673cb2002b9ce0980048c1fb0b579a3f30af9f5c85926141d6a5751f5",
+    "protocol.json": "3de19c1e00649a637861369a5e479a1d5090a4dc87a82ac51c0bc0589f04e445",
+    "records/face-C-200/F0/evidence.json": "50c91814cc2536a52819cfcfc92927cbad60690e0809506b7e8d5e8eccf86a75",
+    "records/face-C-200/F3/evidence.json": "842adb0834570b9a109a5a37c1019b27b91f793d12d61dd5a5e4fd69b1593340",
+    "records/face-C-200/observations.jsonl": "4c03fc584d447a92e971a77f8a0ea56f6eefed624b61fa0dcd38596ca8bd18da",
+    "records/face-C-200/truth.json": "4d19a2b19b8f4cb92ecafb757a51143b201a27c5f1e5dea3d5f2181c881efa85",
+    "records/plate-C-200/P0/evidence.json": "c0c782980cd51551422d31e0b1161730e2aaf23c120367f08b6fa5d675684cf4",
+    "records/plate-C-200/P2/evidence.json": "fc608236dcdc7fe163783c13b5b9b1b1b83453e1a4d7c51fdcbfc0a365fb5b3f",
+    "records/plate-C-200/observations.jsonl": "5581c9fe8e53d4c2372e97f92001662961ee2b3a1676af78996285bdd4446d94",
+    "records/plate-C-200/truth.json": "bd48093dff10a85d80cf933a5d5951c24161d9a1783e676f3979ef60e8274ab4",
+    "renders/face-C-200-F0.mp4": "79e171d6ea5d14e32cbb9a9a5d0ab9c36bd1cbf10231c562bc5cc3a02970eec5",
+    "renders/face-C-200-F3.mp4": "c8e0616f8933b5190b1dba74bba49b0322fa769f80fce144d6eb8141f4202c6a",
+    "renders/plate-C-200-P0.mp4": "11f94d3142132893ef1f019bde944cb89e78115f874aa3b96e47a8622424c224",
+    "renders/plate-C-200-P2.mp4": "25adfce59835fb37be02c8001613abf4e684eedee477d5d025340dfc3e112bdf",
+    "results/frames.csv": "dd886950613046613b8f541ea05cb66a4b41a27f3a160e83ab8f5829b4458e64",
+    "results/validation.json": "56b16cb7251e104fb48abc7ffd9de9886fcb560d3e9eee1d8dbd0be972e85fcb",
+    "sources/827f6c03ed8e4c474c7f1926de27b69f4b2adc6be44849513717c3702de58f00.json": "3f380848a6589c0bac93dae994f6be3f372478b6dbc821308719e15205f2f51d",
+    "sources/827f6c03ed8e4c474c7f1926de27b69f4b2adc6be44849513717c3702de58f00.mp4": "b1f6d9d89adf6703196081adefe72bc01ba663705b376f90111a3eb6487075cb",
+    "sources/cb39c02534a11f2f1450e2d49729a49a346cc8d54b7222de73b73e3a44f7f68d.json": "a0e4afaf4b7e18bac6540d03f7cdf1bd231219757ab10431e57f20a268529170",
+    "sources/cb39c02534a11f2f1450e2d49729a49a346cc8d54b7222de73b73e3a44f7f68d.mp4": "b65fb8e336f95dfc49cfbb6571e283cbe82f6e188867680d5125e4b19908dac9"
+  },
+  "output": "temporal.gif",
+  "panel_size": [
+    384,
+    216
+  ],
+  "sha256": "7043af8eaa9e679771bfe4ed2c38d14cd47620bb210e80cad764bbb207ecc53c",
+  "size": [
+    1232,
+    680
+  ],
+  "source_fps": 30,
+  "verified": {
+    "face": {
+      "candidates": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116,
+        117
+      ],
+      "duration_ms": 14570,
+      "frames": 180,
+      "full": "F3",
+      "interpolated": [
+        40,
+        41,
+        42
+      ],
+      "no_automatic_mask": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116,
+        117
+      ],
+      "partial": [
+        32,
+        59,
+        126,
+        164,
+        173,
+        175
+      ],
+      "primary": "F0"
+    },
+    "plate": {
+      "candidates": [],
+      "duration_ms": 13490,
+      "frames": 180,
+      "full": "P2",
+      "interpolated": [
+        40,
+        41,
+        42
+      ],
+      "no_automatic_mask": [
+        100,
+        101,
+        102,
+        103,
+        104,
+        105,
+        106,
+        107,
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116,
+        117
+      ],
+      "partial": [],
+      "primary": "P0"
+    }
+  },
+  "verified_gif_frames": 360,
+  "versions": {
+    "Pillow": "11.1.0",
+    "cv2": "4.14.0",
+    "numpy": "2.5.5",
+    "python": "3.12.2"
+  }
+}

@@ -53,6 +53,7 @@ class TrackBox:
     action: str | None = None
     detector_id: str | None = None
     candidate_id: str | None = None
+    scene_checked: bool = False
 
     def __post_init__(self) -> None:
         if self.frame_index < 0:
@@ -89,6 +90,7 @@ class TrackBox:
             "provenance": self.provenance,
             "quality_status": self.quality_status,
             "render_eligible": self.render_eligible,
+            **({"scene_checked": True} if self.scene_checked else {}),
             "score": self.score,
             "track_id": self.track_id,
             "track_state": self.track_state,

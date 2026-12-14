@@ -15,6 +15,7 @@ import socketserver
 import subprocess
 import urllib.parse
 import webbrowser
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,7 @@ from typing import Any
 import cv2 as cv
 import numpy as np
 
-from redactor import media, rendering
+from redactor import media, privacy_rendering, rendering
 from redactor.detection import rational_to_float
 
 SCHEMA_VERSION = "1.0"
@@ -2277,6 +2278,7 @@ def add_visual_evidence(
             )
             visual["automatic_preview_clip"] = relative_to(preview_clip, output_dir)
             automatic_application = validate_rendered_region_application(
+                source_fps=fps,
                 original_clip_path=source_clip,
                 rendered_clip_path=preview_clip,
                 frame_mapping=frame_mapping,
@@ -2327,6 +2329,7 @@ def add_visual_evidence(
             )
             visual["reviewed_final_clip"] = relative_to(final_clip, output_dir)
             corrected_application = validate_rendered_region_application(
+                source_fps=fps,
                 original_clip_path=source_clip,
                 rendered_clip_path=final_clip,
                 frame_mapping=frame_mapping,
@@ -2413,23 +2416,11 @@ def render_review_clip_by_frames(
     if output_path.exists() and not overwrite:
         raise FileExistsError(f"{output_path} already exists; pass --overwrite to replace it")
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    video_only_path = output_path.with_name(f".{output_path.stem}.video_only.mp4")
-    if video_only_path.exists():
-        video_only_path.unlink()
-
+    if start_frame < 0 or end_frame < start_frame or fps <= 0:
+        raise ValueError("invalid task source interval")
+    if (role == "original") != (settings is None):
+        raise ValueError("task role and render settings disagree")
     capture = cv.VideoCapture(str(source_video_path))
-    if not capture.isOpened():
-        raise ValueError(f"could not open video: {source_video_path}")
-    writer = cv.VideoWriter(
-        str(video_only_path),
-        cv.VideoWriter_fourcc(*"mp4v"),
-        fps,
-        (width, height),
-    )
-    if not writer.isOpened():
-        capture.release()
-        raise ValueError(f"could not create video: {video_only_path}")
-
     source_frame_hashes: list[dict[str, Any]] = []
     sample_frames = {
         start_frame,
@@ -2439,56 +2430,64 @@ def render_review_clip_by_frames(
     rendered_frames = 0
     rendered_regions = 0
     try:
-        capture.set(cv.CAP_PROP_POS_FRAMES, start_frame)
-        for frame_index in range(start_frame, end_frame + 1):
-            ok, frame = capture.read()
-            if not ok:
-                break
-            if frame_index in sample_frames:
-                source_frame_hashes.append(
-                    {
-                        "frame_index": frame_index,
-                        "sha256_bgr": stable_frame_hash(frame),
-                    }
-                )
-            if settings is None:
-                output = frame
-            else:
-                output = rendering.render_frame(frame, frame_index, regions_by_frame, settings)
-                rendered_regions += rendering.count_renderable_regions(
-                    regions_by_frame.get(frame_index, []),
-                    frame_width=width,
-                    frame_height=height,
-                    settings=settings,
-                )
-            writer.write(output)
-            rendered_frames += 1
+        if not capture.isOpened() or (
+            start_frame
+            and (
+                not capture.set(cv.CAP_PROP_POS_FRAMES, start_frame)
+                or capture.get(cv.CAP_PROP_POS_FRAMES) != start_frame
+            )
+        ):
+            raise ValueError("task source interval unavailable")
+        with privacy_rendering.video_pipe(
+            output_path,
+            width=width,
+            height=height,
+            fps=fps,
+            task_clip=True,
+            audio_source=source_video_path if source_has_audio else None,
+            start_frame=start_frame,
+            frame_count=end_frame - start_frame + 1,
+        ) as writer:
+            for frame_index in range(start_frame, end_frame + 1):
+                ok, frame = capture.read()
+                if not ok:
+                    break
+                if frame.shape != (height, width, 3):
+                    raise ValueError("task frame size does not match source metadata")
+                if frame_index in sample_frames:
+                    source_frame_hashes.append(
+                        {
+                            "frame_index": frame_index,
+                            "sha256_bgr": stable_frame_hash(frame),
+                        }
+                    )
+                if settings is None:
+                    output = frame
+                else:
+                    output = rendering.render_frame(frame, frame_index, regions_by_frame, settings)
+                    rendered_regions += rendering.count_renderable_regions(
+                        regions_by_frame.get(frame_index, []),
+                        frame_width=width,
+                        frame_height=height,
+                        settings=settings,
+                    )
+                writer.write(output.tobytes())
+                rendered_frames += 1
     finally:
         capture.release()
-        writer.release()
-
     if rendered_frames != end_frame - start_frame + 1:
-        if video_only_path.exists():
-            video_only_path.unlink()
-        raise ValueError(
-            f"{role} clip frame read failed: expected {end_frame - start_frame + 1}, "
-            f"rendered {rendered_frames}"
-        )
+        raise ValueError(f"{role} clip frame read failed: rendered {rendered_frames}")
 
-    audio_handling = mux_review_clip_audio(
-        source_video_path,
-        video_only_path,
-        output_path,
-        source_has_audio=source_has_audio,
-        start_seconds=frame_to_seconds(start_frame, fps),
-        duration_seconds=frame_to_seconds(rendered_frames, fps),
+    audio_handling = (
+        "h264_yuv420p_with_source_audio_segment"
+        if source_has_audio
+        else "h264_yuv420p_video_only_output"
     )
-    if video_only_path.exists():
-        video_only_path.unlink()
-
     output_info = media.probe_media(output_path)
     output_fps = rational_to_float(output_info.video_stream.nominal_frame_rate) or 0.0
     visual_content_validation = validate_review_clip_visual_content(
+        regions_by_frame=regions_by_frame,
+        settings=settings,
         source_video_path=source_video_path,
         output_path=output_path,
         start_frame=start_frame,
@@ -2502,6 +2501,8 @@ def render_review_clip_by_frames(
         decoded_audit_dir=decoded_audit_dir,
         media_slug=media_slug or output_path.stem,
     )
+    if source_has_audio and output_info.audio_stream is None:
+        raise ValueError("missing source audio segment")
     if not visual_content_validation["passed"]:
         raise ValueError(
             f"{role} clip visual-content validation failed: "
@@ -2519,7 +2520,7 @@ def render_review_clip_by_frames(
         "output_frame_count": as_optional_int(output_info.video_stream.frame_count)
         or rendered_frames,
         "output_fps": round(output_fps, 6),
-        "output_hash": media.sha256_file(output_path),
+        "output_hash": visual_content_validation["correspondence"]["output_sha256"],
         "output_path": output_path.name,
         "pixel_format": output_info.video_stream.pixel_format,
         "output_resolution": {
@@ -2616,15 +2617,53 @@ def validate_review_clip_visual_content(
     expected_height: int,
     expected_frame_count: int,
     output_info: media.MediaInfo,
+    regions_by_frame: dict[int, list[rendering.RenderRegion]] | None = None,
+    settings: rendering.RenderSettings | None = None,
     decoded_audit_dir: Path | None = None,
     media_slug: str | None = None,
 ) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
-    decoded_frames = decode_video_frames(output_path)
-    decoded_count = len(decoded_frames)
-    if not decoded_frames:
+    sample_indices = set(sample_offsets(expected_frame_count).values())
+    decoded_frames: dict[int, np.ndarray] = {}
+    decoded_count = 0
+    identical = True
+    capture = cv.VideoCapture(str(output_path))
+    try:
+        while True:
+            ok, frame = capture.read()
+            if not ok:
+                break
+            if decoded_count in sample_indices:
+                decoded_frames[decoded_count] = frame
+            if decoded_count and identical:
+                identical = np.array_equal(frame, decoded_frames.get(0))
+            decoded_count += 1
+    finally:
+        capture.release()
+    if not decoded_count:
         errors.append("no frames could be decoded from generated MP4")
+
+    correspondence = None
+    if expected_frame_count < 1 or start_frame < 0 or expected_fps <= 0:
+        errors.append("invalid task source interval")
+    elif role != "original" and (regions_by_frame is None or settings is None):
+        errors.append("redacted task requires an authoritative render plan")
+    elif end_frame - start_frame + 1 != expected_frame_count:
+        errors.append("source interval does not match expected frame count")
+    elif decoded_count == expected_frame_count:
+        correspondence = privacy_rendering.verify_correspondence(
+            source_video_path,
+            output_path,
+            {} if role == "original" else regions_by_frame,
+            settings=None if role == "original" else settings,
+            expected_frame_count=expected_frame_count,
+            start_frame=start_frame,
+            fps=expected_fps,
+            task_clip=True,
+        )
+        if not correspondence["passed"]:
+            errors.append(correspondence["error"])
 
     video_stream = output_info.video_stream
     output_fps = rational_to_float(video_stream.nominal_frame_rate) or 0.0
@@ -2646,7 +2685,7 @@ def validate_review_clip_visual_content(
     if abs(output_fps - expected_fps) > 0.02:
         errors.append(f"fps mismatch: expected {expected_fps:.6f}, got {output_fps:.6f}")
 
-    output_sample_offsets = sample_offsets(decoded_count)
+    output_sample_offsets = sample_offsets(expected_frame_count)
     source_sample_indices = {
         label: start_frame + offset for label, offset in output_sample_offsets.items()
     }
@@ -2654,7 +2693,7 @@ def validate_review_clip_visual_content(
     sample_payloads: dict[str, Any] = {}
     for label, output_offset in output_sample_offsets.items():
         source_frame = source_frames.get(label)
-        output_frame = decoded_frames[output_offset] if 0 <= output_offset < decoded_count else None
+        output_frame = decoded_frames.get(output_offset)
         sample_payloads[label] = visual_sample_payload(
             source_frame=source_frame,
             output_frame=output_frame,
@@ -2674,7 +2713,7 @@ def validate_review_clip_visual_content(
     ]
     all_sampled_output_identical = bool(output_hashes) and len(set(output_hashes)) == 1
     all_sampled_source_identical = bool(source_hashes) and len(set(source_hashes)) == 1
-    all_decoded_frames_identical = all_frames_identical(decoded_frames)
+    all_decoded_frames_identical = decoded_count > 1 and identical
 
     black_failures: list[str] = []
     source_alignment_diffs: list[float] = []
@@ -2684,7 +2723,7 @@ def validate_review_clip_visual_content(
         if not source_metrics or not output_metrics:
             errors.append(f"{label}: missing source or output sample")
             continue
-        if output_is_unexpectedly_black(source_metrics, output_metrics):
+        if role == "original" and output_is_unexpectedly_black(source_metrics, output_metrics):
             black_failures.append(label)
         mean_absdiff = payload.get("output_vs_source_mean_absdiff")
         if isinstance(mean_absdiff, (int, float)):
@@ -2695,9 +2734,19 @@ def validate_review_clip_visual_content(
             "generated clip samples are near-black while matching source frames contain visible structure: "
             + ", ".join(black_failures)
         )
-    if all_sampled_output_identical and not all_sampled_source_identical and len(output_hashes) > 1:
+    if (
+        role == "original"
+        and all_sampled_output_identical
+        and not all_sampled_source_identical
+        and len(output_hashes) > 1
+    ):
         errors.append("sampled output frames are unexpectedly identical")
-    if all_decoded_frames_identical and not all_sampled_source_identical and decoded_count > 1:
+    if (
+        role == "original"
+        and all_decoded_frames_identical
+        and not all_sampled_source_identical
+        and decoded_count > 1
+    ):
         errors.append("all decoded output frames are unexpectedly identical")
     if role == "original" and source_alignment_diffs:
         max_diff = max(source_alignment_diffs)
@@ -2711,7 +2760,7 @@ def validate_review_clip_visual_content(
         )
 
     contact_sheet_path: Path | None = None
-    if decoded_audit_dir is not None and decoded_frames:
+    if decoded_audit_dir is not None and decoded_frames and not errors:
         decoded_audit_dir.mkdir(parents=True, exist_ok=True)
         contact_sheet_path = (
             decoded_audit_dir / f"{normalize_reason_code(media_slug or output_path.stem)}.jpg"
@@ -2725,6 +2774,7 @@ def validate_review_clip_visual_content(
         )
 
     return {
+        "correspondence": correspondence,
         "all_decoded_frames_identical": all_decoded_frames_identical,
         "all_sampled_output_frames_identical": all_sampled_output_identical,
         "all_sampled_source_frames_identical": all_sampled_source_identical,
@@ -2903,6 +2953,7 @@ def validate_rendered_region_application(
     regions_by_frame: dict[int, list[rendering.RenderRegion]],
     settings: rendering.RenderSettings,
     source_video_path: Path | None = None,
+    source_fps: float | None = None,
     decoded_audit_dir: Path | None = None,
     media_slug: str | None = None,
 ) -> dict[str, Any]:
@@ -2916,35 +2967,57 @@ def validate_rendered_region_application(
     successful_region_count = 0
     original_decoded_count = 0
     rendered_decoded_count = 0
-    collect_contact_frames = decoded_audit_dir is not None
-    original_contact_frames: list[np.ndarray] = []
-    rendered_contact_frames: list[np.ndarray] = []
+    sample_frames = (
+        sorted(
+            index
+            for index, entries in regions_by_frame.items()
+            if frame_mapping.source_frame_start <= index <= frame_mapping.source_frame_end
+            and any(region.is_renderable for region in entries)
+        )
+        if decoded_audit_dir is not None
+        else []
+    )
+    contact_indices = {sample_frames[i] for i in sample_offsets(len(sample_frames)).values()}
+    original_contact_frames: dict[int, np.ndarray] = {}
+    rendered_contact_frames: dict[int, np.ndarray] = {}
     original_capture = cv.VideoCapture(str(original_clip_path))
     rendered_capture = cv.VideoCapture(str(rendered_clip_path))
     if not original_capture.isOpened():
         errors.append(f"original clip could not be opened: {original_clip_path}")
     if not rendered_capture.isOpened():
         errors.append(f"rendered clip could not be opened: {rendered_clip_path}")
-    source_capture = cv.VideoCapture(str(source_video_path)) if source_video_path else None
-    if source_capture is not None and not source_capture.isOpened():
-        source_capture.release()
-        source_capture = None
-    source_capture_next_frame_index = frame_mapping.source_frame_start
-    if source_capture is not None:
-        source_capture.set(cv.CAP_PROP_POS_FRAMES, frame_mapping.source_frame_start)
-
-    def read_source_frame_for_expected_render(source_frame_index: int) -> np.ndarray | None:
-        nonlocal source_capture_next_frame_index
-        if source_capture is None:
-            return None
-        if source_capture_next_frame_index != source_frame_index:
-            source_capture.set(cv.CAP_PROP_POS_FRAMES, source_frame_index)
-            source_capture_next_frame_index = source_frame_index
-        ok, frame = source_capture.read()
-        source_capture_next_frame_index = source_frame_index + 1
-        return frame if ok else None
-
+    references = ExitStack()
+    reference_capture = None
+    source_capture = None
     try:
+        if source_video_path is not None:
+            source_capture = cv.VideoCapture(str(source_video_path))
+            fps = (
+                source_fps
+                or rational_to_float(
+                    media.probe_media(source_video_path).video_stream.nominal_frame_rate
+                )
+                or 30.0
+            )
+            if not source_capture.isOpened() or fps <= 0:
+                raise ValueError("trusted task source unavailable")
+            reference_path = references.enter_context(
+                privacy_rendering.reference_video(
+                    source_video_path,
+                    regions_by_frame,
+                    settings=settings,
+                    start_frame=frame_mapping.source_frame_start,
+                    expected_frame_count=frame_mapping.frame_count,
+                    fps=fps,
+                    task_clip=True,
+                )
+            )
+            reference_capture = cv.VideoCapture(str(reference_path))
+            if frame_mapping.source_frame_start and (
+                not source_capture.set(cv.CAP_PROP_POS_FRAMES, frame_mapping.source_frame_start)
+                or source_capture.get(cv.CAP_PROP_POS_FRAMES) != frame_mapping.source_frame_start
+            ):
+                raise ValueError("trusted task source seek failed")
         for source_frame_index in range(
             frame_mapping.source_frame_start,
             frame_mapping.source_frame_end + 1,
@@ -2957,12 +3030,27 @@ def validate_rendered_region_application(
             if rendered_ok:
                 rendered_decoded_count += 1
             if not original_ok or not rendered_ok:
-                continue
-            if collect_contact_frames:
-                original_contact_frames.append(original)
-                rendered_contact_frames.append(rendered)
-            if local_index >= frame_mapping.frame_count:
-                continue
+                break
+            if source_frame_index in contact_indices:
+                original_contact_frames[local_index] = original
+                rendered_contact_frames[local_index] = rendered
+            expected_render_source_frame = original
+            expected_rendered_frame = None
+            if reference_capture is not None:
+                source_ok, expected_render_source_frame = source_capture.read()
+                reference_ok, expected_rendered_frame = reference_capture.read()
+                if (
+                    not source_ok
+                    or not reference_ok
+                    or expected_rendered_frame.shape != rendered.shape
+                ):
+                    errors.append(f"reference or candidate invalid on frame {source_frame_index}")
+                    break
+                if not np.array_equal(expected_rendered_frame, rendered):
+                    unexpected_rendered_region_frames.add(source_frame_index)
+            if original.shape != rendered.shape:
+                errors.append("task dimensions disagree")
+                break
             renderable_regions = [
                 region
                 for region in regions_by_frame.get(source_frame_index, [])
@@ -2970,13 +3058,13 @@ def validate_rendered_region_application(
             ]
             frame_region_successes: list[bool] = []
             if not renderable_regions:
-                if unexpected_frame_change(original, rendered):
+                if reference_capture is None and unexpected_frame_change(original, rendered):
                     unexpected_rendered_region_frames.add(source_frame_index)
                 continue
             expected_region_frames.add(source_frame_index)
-            expected_render_source_frame: np.ndarray | None = None
-            expected_rendered_frame: np.ndarray | None = None
-            expected_render_source = "original_clip"
+            expected_render_source = (
+                "source_video" if reference_capture is not None else "original_clip"
+            )
             for region_index, region in enumerate(renderable_regions):
                 expected_region_count += 1
                 box = rendering.expanded_clipped_box(
@@ -3019,14 +3107,6 @@ def validate_rendered_region_application(
                     target_region_privacy_signal and not render_applied
                 ):
                     if expected_rendered_frame is None:
-                        expected_render_source_frame = read_source_frame_for_expected_render(
-                            source_frame_index
-                        )
-                        if expected_render_source_frame is None:
-                            expected_render_source_frame = original
-                            expected_render_source = "original_clip"
-                        else:
-                            expected_render_source = "source_video"
                         expected_rendered_frame = rendering.render_frame(
                             expected_render_source_frame,
                             source_frame_index,
@@ -3109,6 +3189,9 @@ def validate_rendered_region_application(
         rendered_capture.release()
         if source_capture is not None:
             source_capture.release()
+        if reference_capture is not None:
+            reference_capture.release()
+        references.close()
 
     if original_decoded_count != frame_mapping.frame_count:
         errors.append(
@@ -3127,7 +3210,7 @@ def validate_rendered_region_application(
         )
     if unexpected_rendered_region_frames:
         errors.append(
-            "rendered clip changed frames with no expected privacy region: "
+            "rendered clip differs from expected content on frames: "
             + frame_ranges_text(sorted(unexpected_rendered_region_frames))
         )
     if expected_region_count and successful_region_count != expected_region_count:
@@ -3159,6 +3242,7 @@ def validate_rendered_region_application(
         "errors": errors,
         "expected_region_count": expected_region_count,
         "expected_region_frames": sorted(expected_region_frames),
+        "reference_domain": "source_h264_replay" if source_video_path else "legacy_clip_only",
         "frame_mapping": frame_mapping.payload(),
         "missing_rendered_region_frames": sorted(missing_region_frames),
         "passed": not errors,
@@ -3282,8 +3366,8 @@ def unexpected_frame_change(original: np.ndarray, rendered: np.ndarray) -> bool:
 def write_application_contact_sheet(
     output_path: Path,
     *,
-    original_frames: list[np.ndarray],
-    rendered_frames: list[np.ndarray],
+    original_frames: dict[int, np.ndarray],
+    rendered_frames: dict[int, np.ndarray],
     frame_mapping: TaskFrameMapping,
     regions_by_frame: dict[int, list[rendering.RenderRegion]],
     settings: rendering.RenderSettings,
@@ -3303,7 +3387,7 @@ def write_application_contact_sheet(
     tiles: list[np.ndarray] = []
     for source_frame_index in sampled_frames:
         local_index = frame_mapping.local_for_source(source_frame_index)
-        if local_index >= len(original_frames) or local_index >= len(rendered_frames):
+        if local_index not in original_frames or local_index not in rendered_frames:
             continue
         original = original_frames[local_index].copy()
         rendered = rendered_frames[local_index].copy()
